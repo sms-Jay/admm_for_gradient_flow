@@ -1,0 +1,323 @@
+{
+  "format_version": 1,
+  "parameter_policy": "rho values inherited from 2D candidates; no 3D optimum is asserted",
+  "coarsening": {
+    "epsilon_values": [
+      0.1,
+      0.15,
+      0.2
+    ],
+    "time_steps": [
+      0.1
+    ],
+    "final_time": 50,
+    "grid": 64,
+    "domain": [
+      6.4,
+      6.4,
+      6.4
+    ],
+    "seed": 20261027,
+    "random_base_n": 128
+  },
+  "models": {
+    "SS": {
+      "rho": 1,
+      "beta": null,
+      "split_coefficient": 1,
+      "accuracy": {
+        "time": [
+          "SS_time_20",
+          "SS_time_40",
+          "SS_time_80",
+          "SS_time_160"
+        ],
+        "space": [
+          "SS_space_8",
+          "SS_space_16",
+          "SS_space_24",
+          "SS_space_32"
+        ],
+        "space_half_dt": [],
+        "spatial_interpretation": "time_discrete_manufactured",
+        "method": "ADMM"
+      },
+      "coarsening": [
+        {
+          "epsilon": 0.1,
+          "tau": 0.1,
+          "run_id": "SS_coarsening_eps0p1"
+        },
+        {
+          "epsilon": 0.15,
+          "tau": 0.1,
+          "run_id": "SS_coarsening_eps0p15"
+        },
+        {
+          "epsilon": 0.2,
+          "tau": 0.1,
+          "run_id": "SS_coarsening_eps0p2"
+        }
+      ],
+      "efficiency": [
+        {
+          "Nx": 16,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "SS_N16_dt0p01_ADMM"
+        },
+        {
+          "Nx": 16,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "SS_N16_dt0p01_Search"
+        },
+        {
+          "Nx": 16,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "SS_N16_dt0p01_PSD"
+        },
+        {
+          "Nx": 16,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "SS_N16_dt0p1_ADMM"
+        },
+        {
+          "Nx": 16,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "SS_N16_dt0p1_Search"
+        },
+        {
+          "Nx": 16,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "SS_N16_dt0p1_PSD"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "SS_N24_dt0p01_ADMM"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "SS_N24_dt0p01_Search"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "SS_N24_dt0p01_PSD"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "SS_N24_dt0p1_ADMM"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "SS_N24_dt0p1_Search"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "SS_N24_dt0p1_PSD"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "SS_N32_dt0p01_ADMM"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "SS_N32_dt0p01_Search"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "SS_N32_dt0p01_PSD"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "SS_N32_dt0p1_ADMM"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "SS_N32_dt0p1_Search"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "SS_N32_dt0p1_PSD"
+        }
+      ]
+    },
+    "NSS": {
+      "rho": 2,
+      "beta": 2,
+      "split_coefficient": 2,
+      "accuracy": {
+        "time": [
+          "NSS_time_20",
+          "NSS_time_40",
+          "NSS_time_80",
+          "NSS_time_160"
+        ],
+        "space": [
+          "NSS_space_8",
+          "NSS_space_16",
+          "NSS_space_24",
+          "NSS_space_32"
+        ],
+        "space_half_dt": [],
+        "spatial_interpretation": "time_discrete_manufactured",
+        "method": "ADMM"
+      },
+      "coarsening": [
+        {
+          "epsilon": 0.1,
+          "tau": 0.1,
+          "run_id": "NSS_coarsening_eps0p1"
+        },
+        {
+          "epsilon": 0.15,
+          "tau": 0.1,
+          "run_id": "NSS_coarsening_eps0p15"
+        },
+        {
+          "epsilon": 0.2,
+          "tau": 0.1,
+          "run_id": "NSS_coarsening_eps0p2"
+        }
+      ],
+      "efficiency": [
+        {
+          "Nx": 16,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "NSS_N16_dt0p01_ADMM"
+        },
+        {
+          "Nx": 16,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "NSS_N16_dt0p01_Search"
+        },
+        {
+          "Nx": 16,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "NSS_N16_dt0p01_PSD"
+        },
+        {
+          "Nx": 16,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "NSS_N16_dt0p1_ADMM"
+        },
+        {
+          "Nx": 16,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "NSS_N16_dt0p1_Search"
+        },
+        {
+          "Nx": 16,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "NSS_N16_dt0p1_PSD"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "NSS_N24_dt0p01_ADMM"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "NSS_N24_dt0p01_Search"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "NSS_N24_dt0p01_PSD"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "NSS_N24_dt0p1_ADMM"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "NSS_N24_dt0p1_Search"
+        },
+        {
+          "Nx": 24,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "NSS_N24_dt0p1_PSD"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "NSS_N32_dt0p01_ADMM"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "NSS_N32_dt0p01_Search"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "NSS_N32_dt0p01_PSD"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "NSS_N32_dt0p1_ADMM"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "NSS_N32_dt0p1_Search"
+        },
+        {
+          "Nx": 32,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "NSS_N32_dt0p1_PSD"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "E9": {
+    "case_templates": {
+      "SS": "E8_SS_N{grid:04d}_tau0p01_ADMM",
+      "PFC": "E8_PFC_N{grid:04d}_tau0p125_ADMM"
+    },
+    "grids": [32, 64, 128, 256, 512],
+    "pilot_grid": 512,
+    "smoke_grid": 16,
+    "methods": ["ADMM", "ADMM_J", "PSD"],
+    "absolute_tolerance": 1e-6
+  },
+  "E10": {
+    "case_templates": {
+      "SS": "E3_SS_o2_ADMM",
+      "PFC": "E3_PFC_o2_ADMM"
+    },
+    "strategies": {
+      "A10": {"method": "ADMM", "fixed_alpha": 1.0},
+      "A15": {"method": "ADMM", "fixed_alpha": 1.5},
+      "A18": {"method": "ADMM", "fixed_alpha": 1.8},
+      "SEARCH": {"method": "ADMM_J", "fixed_alpha": 1.0}
+    },
+    "repeats": 3,
+    "paired_steps": [2, 50, 100],
+    "smoke_steps": 3,
+    "smoke_grids": {"SS": [16, 16], "PFC": [16, 18]}
+  }
+}

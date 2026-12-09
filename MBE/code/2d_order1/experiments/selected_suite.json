@@ -1,0 +1,334 @@
+{
+  "format_version": 1,
+  "coarsening": {
+    "epsilon_values": [
+      0.03,
+      0.05,
+      0.1
+    ],
+    "time_steps": [
+      0.1
+    ],
+    "final_time": 50,
+    "grid": 256,
+    "domain": [
+      12.8,
+      12.8
+    ],
+    "seed": 20261027
+  },
+  "models": {
+    "SS": {
+      "rho": 1,
+      "beta": null,
+      "split_coefficient": 1,
+      "accuracy": {
+        "time": [
+          "E1_time_semidiscrete_20",
+          "E1_time_semidiscrete_40",
+          "E1_time_semidiscrete_80",
+          "E1_time_semidiscrete_160",
+          "E1_time_semidiscrete_320",
+          "E1_time_semidiscrete_640"
+        ],
+        "space": [
+          "SS_space_16",
+          "SS_space_32",
+          "SS_space_64",
+          "SS_space_128"
+        ],
+        "space_half_dt": [],
+        "spatial_interpretation": "time_discrete_manufactured",
+        "method": "ADMM"
+      },
+      "coarsening": [
+        {
+          "epsilon": 0.03,
+          "tau": 0.1,
+          "run_id": "E7_eff_random_dt0p1_Search"
+        },
+        {
+          "epsilon": 0.05,
+          "tau": 0.1,
+          "run_id": "SS_coarsening_eps0p05_dt0p1"
+        },
+        {
+          "epsilon": 0.1,
+          "tau": 0.1,
+          "run_id": "SS_coarsening_eps0p1_dt0p1"
+        }
+      ],
+      "efficiency": [
+        {
+          "Nx": 64,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "E7_eff_N64_dt0p01_ADMM"
+        },
+        {
+          "Nx": 64,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "E7_eff_N64_dt0p01_Search"
+        },
+        {
+          "Nx": 64,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "E7_eff_N64_dt0p01_PSD"
+        },
+        {
+          "Nx": 64,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "E7_eff_N64_dt0p1_ADMM"
+        },
+        {
+          "Nx": 64,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "E7_eff_N64_dt0p1_Search"
+        },
+        {
+          "Nx": 64,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "E7_eff_N64_dt0p1_PSD"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "E7_eff_N128_dt0p01_ADMM"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "E7_eff_N128_dt0p01_Search"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "E7_eff_N128_dt0p01_PSD"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "E7_eff_N128_dt0p1_ADMM"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "E7_eff_N128_dt0p1_Search"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "E7_eff_N128_dt0p1_PSD"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "E7_eff_N256_dt0p01_ADMM"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "E7_eff_N256_dt0p01_Search"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "E7_eff_N256_dt0p01_PSD"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "E7_eff_N256_dt0p1_ADMM"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "E7_eff_N256_dt0p1_Search"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "E7_eff_N256_dt0p1_PSD"
+        }
+      ]
+    },
+    "NSS": {
+      "rho": 2,
+      "beta": 2,
+      "split_coefficient": 2,
+      "accuracy": {
+        "time": [
+          "NSS_time_20",
+          "NSS_time_40",
+          "NSS_time_80",
+          "NSS_time_160",
+          "NSS_time_320",
+          "NSS_time_640"
+        ],
+        "space": [
+          "NSS_space_16",
+          "NSS_space_32",
+          "NSS_space_64",
+          "NSS_space_128"
+        ],
+        "space_half_dt": [],
+        "spatial_interpretation": "time_discrete_manufactured",
+        "method": "ADMM"
+      },
+      "coarsening": [
+        {
+          "epsilon": 0.03,
+          "tau": 0.1,
+          "run_id": "NSS_random_dt0p1_Search_rho2"
+        },
+        {
+          "epsilon": 0.05,
+          "tau": 0.1,
+          "run_id": "NSS_coarsening_eps0p05_dt0p1"
+        },
+        {
+          "epsilon": 0.1,
+          "tau": 0.1,
+          "run_id": "NSS_coarsening_eps0p1_dt0p1"
+        }
+      ],
+      "efficiency": [
+        {
+          "Nx": 64,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "NSS_N64_dt0p01_ADMM_rho2"
+        },
+        {
+          "Nx": 64,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "NSS_N64_dt0p01_Search_rho2"
+        },
+        {
+          "Nx": 64,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "NSS_N64_dt0p01_PSD"
+        },
+        {
+          "Nx": 64,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "NSS_N64_dt0p1_ADMM_rho2"
+        },
+        {
+          "Nx": 64,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "NSS_N64_dt0p1_Search_rho2"
+        },
+        {
+          "Nx": 64,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "NSS_N64_dt0p1_PSD"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "NSS_N128_dt0p01_ADMM_rho2"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "NSS_N128_dt0p01_Search_rho2"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "NSS_N128_dt0p01_PSD"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "NSS_N128_dt0p1_ADMM_rho2"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "NSS_N128_dt0p1_Search_rho2"
+        },
+        {
+          "Nx": 128,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "NSS_N128_dt0p1_PSD"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.01,
+          "method": "ADMM",
+          "run_id": "NSS_N256_dt0p01_ADMM_rho2"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.01,
+          "method": "ADMM_J",
+          "run_id": "NSS_N256_dt0p01_Search_rho2"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.01,
+          "method": "PSD",
+          "run_id": "NSS_N256_dt0p01_PSD"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.1,
+          "method": "ADMM",
+          "run_id": "NSS_N256_dt0p1_ADMM_rho2"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.1,
+          "method": "ADMM_J",
+          "run_id": "NSS_N256_dt0p1_Search_rho2"
+        },
+        {
+          "Nx": 256,
+          "tau": 0.1,
+          "method": "PSD",
+          "run_id": "NSS_N256_dt0p1_PSD"
+        }
+      ]
+    }
+  },
+  "notes": [
+    "The selected suite is SS/NSS grouped into smooth accuracy, fixed-step random coarsening, and three-solver efficiency. Missing selected runs must be solved before completion is claimed.",
+    "Existing raw and historical records are preserved; availability and completion are resolved from MBE/doc/2d_order1/results/data.mat.",
+    "SS does not use beta in the current quartic splitting; beta=null and split_coefficient=1 describe that distinction. NSS fixes beta=2 and split_coefficient=2.",
+    "The fixed rho values apply only to ADMM and ADMM_J. PSD does not use an ADMM penalty. These are the selected best-tested values, not proven global optima.",
+    "Accuracy uses ordinary ADMM only. The new SS_space_* and NSS_space_* runs use the mms_space time-discrete manufactured source to isolate spatial truncation error; the previous coupled E1 space data remain historical records.",
+    "Coarsening uses ADMM_J with the same saved random initial field, one fixed physical step tau=0.1, T=50, and each epsilon value. No small-step coarsening comparison belongs to this selected suite.",
+    "Efficiency uses the smooth literature_two_mode initial field, epsilon=0.03, mobility=1, domain=(0,2*pi)^2, T=1, and 16 threads; three solvers share physical parameters and original-equation tolerances.",
+    "NSS_time_* and all SS_space_*/NSS_space_* are planned identifiers until their corresponding completed records are present in the MAT."
+  ]
+}
