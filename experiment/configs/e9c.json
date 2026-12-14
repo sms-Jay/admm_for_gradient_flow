@@ -1,0 +1,12 @@
+{
+  "grids": [32, 64, 128, 256, 512],
+  "methods": ["ADMM", "ADMM_J"],
+  "strategies": ["Reset", "Reuse"],
+  "common": {
+    "study": "E9c", "model": "NSS", "initial": "two_mode", "source": "none",
+    "epsilon": 0.02, "beta": 1, "rho": 1, "sigma": 0.125, "mobility": 1,
+    "mean": 0, "amplitude": 0.1, "mode": "evolution", "order": 2,
+    "steps": 100, "final_time": 0.4, "max_iterations": 500,
+    "threads": 4, "absolute_tolerance": 1e-6
+  }
+}

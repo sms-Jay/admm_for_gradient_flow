@@ -1,5 +1,5 @@
 function pdf = plot_e10_relaxation_ablation(resultsRoot, outputDirectory)
-% Plot median E10 inner sweeps at each time step across complete trajectories.
+% Plot median E10 inner iteration counts at each time step across complete trajectories.
 experimentDirectory = fileparts(fileparts(mfilename('fullpath')));
 if nargin < 1 || isempty(resultsRoot)
     resultsRoot = fullfile(experimentDirectory, 'results');
@@ -73,7 +73,7 @@ for model = 1:numel(models)
     ylim(ax, yLimits);
     xticks(ax, [1, 25, 50, 75, 100]);
     xlabel(ax, 'Time step $n$', 'Interpreter', 'latex');
-    ylabel(ax, 'Inner sweeps', 'Interpreter', 'latex');
+    ylabel(ax, 'Inner iterations', 'Interpreter', 'latex');
     title(ax, sprintf('(%c) %s', 'a' + model - 1, models(model)), ...
         'Interpreter', 'latex', 'FontWeight', 'normal');
     if any(counts(:, model) < nRepeats)

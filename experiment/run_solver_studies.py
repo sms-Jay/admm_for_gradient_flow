@@ -59,6 +59,24 @@ def cxx_arguments(case, destination):
     return args + ["--output", str(destination)]
 
 
+def matching_stamp(saved, current, study):
+    if saved == current:
+        return True
+    # The read-only NSS observer is disabled in legacy E9/E10. Use the
+    # project's compatibility registry only there, never for new studies.
+    if study not in ('E9', 'E10'):
+        return False
+    registry = EXPERIMENT / 'source_fingerprint_aliases.json'
+    aliases = {p['source_sha256']: p['compatible_sha256']
+               for p in json.loads(registry.read_text(encoding='utf-8'))}
+
+    def canonical(stamp):
+        source = stamp.get('source_sha256')
+        return dict(stamp, source_sha256=aliases.get(source, source))
+
+    return canonical(saved) == canonical(current)
+
+
 def run(case, dest, executable):
     command = [str(executable), *cxx_arguments(case, dest)]
     # A replay is an input, as important as the case flags when deciding reuse.
@@ -67,7 +85,8 @@ def run(case, dest, executable):
              .read_text(encoding="ascii").strip(), "replay_sha256": replay_hash}
     if dest.exists():
         saved_config = dest / "command.json"
-        if not saved_config.is_file() or json.loads(saved_config.read_text()) != stamp:
+        if not saved_config.is_file() or not matching_stamp(
+                json.loads(saved_config.read_text()), stamp, case.get('study')):
             print(f"Preserved existing output with different inputs: {dest}", flush=True)
             return "configuration_mismatch"
         saved = report(dest / "results.txt")

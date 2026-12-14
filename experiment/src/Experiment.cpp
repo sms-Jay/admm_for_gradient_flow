@@ -771,6 +771,42 @@ struct AbsoluteVerification {
     std::uint64_t forward_fft = 0, inverse_fft = 0;
 };
 
+// Read-only observer. The state-difference estimate is for the fixed, unit
+// ADMM map, not a sequence of different relaxed maps.
+bool trace_nss_dr(const Parameters& p) {
+    return p.study == "E9b_NSS_beta1_contraction" && p.model == "NSS" &&
+           p.method == "ADMM" && p.fixed_alpha == 1 && p.beta == 1 &&
+           p.mode == "window" && !p.restart && p.order == 2 && p.absolute_tolerance > 0;
+}
+
+struct NSSIncrement {
+    double kappa = 0, dz = nan, prox = nan, identity_error = nan, z0 = nan, z1 = nan;
+    void measure(const Target& t, const LiftedField& x, const LiftedField& next_x,
+                 const LiftedField& lambda, const LiftedField& next_lambda,
+                 const LiftedField& v) {
+        // Both multipliers are unscaled. Use the actual trial state for dz
+        // and the proximal output independently for the identity check.
+        double sd = 0, sp = 0, se = 0, s0 = 0, s1 = 0;
+        for (int j = 0; j < 4; ++j)
+            for (std::size_t i = 0; i < t.k.size(); ++i) {
+                const double a = x[j][i] - lambda[j][i] / t.p.rho;
+                const double b = next_x[j][i] - next_lambda[j][i] / t.p.rho;
+                const double d = b - a, e = v[j][i] - x[j][i];
+                sd += d*d;
+                sp += e*e;
+                se += (d-e)*(d-e);
+                s0 += a*a;
+                s1 += b*b;
+            }
+        const auto norm = [&](double s) { return std::sqrt(t.grid.get_h2()*s); };
+        dz = norm(sd);
+        prox = norm(sp);
+        identity_error = norm(se);
+        z0 = norm(s0);
+        z1 = norm(s1);
+    }
+};
+
 struct Iteration {
     AbsoluteVerification absolute;
     int k = 0, common_k = -1, searches = 0, ordinary_corrections = 0;
@@ -845,6 +881,14 @@ struct Solver {
                     int step,
                     std::ostream* history,
                     const CellField* exact = nullptr) {
+        const bool track_dr = trace_nss_dr(p);
+        NSSIncrement dr;
+        if (track_dr) {
+            if (!t.second || !history)
+                throw std::runtime_error("The NSS DR observer needs a recorded BDF2 solve.");
+            for (std::size_t i = 0; i < t.k.size(); ++i)
+                dr.kappa = std::max(dr.kappa, t.k[i] / t.q[i]);
+        }
         const auto start = Clock::now();
         const double cpu_start = process_cpu_seconds();
         Iteration out;
@@ -929,6 +973,10 @@ struct Solver {
                          << (sweep_search.reason == LineSearchReason::upper_endpoint &&
                              out.alpha == 1.9);
             }
+            // The row for state k+1 carries the preceding increment D_k.
+            if (track_dr)
+                *history << ',' << dr.kappa << ',' << dr.dz << ',' << dr.prox << ','
+                         << dr.identity_error << ',' << dr.z0 << ',' << dr.z1;
             *history << '\n';
         };
         const bool stop_on_grid = p.absolute_tolerance > 0;
@@ -1103,6 +1151,13 @@ struct Solver {
                 for (std::size_t i = 0; i < u.size(); ++i) {
                     d[i] = trial[i] - u[i];
                     dhat[i] = spectrum[i] - uhat[i];
+                }
+                if (track_dr && iteration >= 1) {
+                    const auto clock = Clock::now();
+                    const double cpu_clock = process_cpu_seconds();
+                    dr.measure(t, Bu, Btrial, lambda, lambda_trial, v);
+                    excluded += seconds(clock);
+                    excluded_cpu += process_cpu_seconds() - cpu_clock;
                 }
                 const bool use_search = p.method == "ADMM_J" && iteration > 0 && !ordinary_step;
                 if (use_search) {
@@ -1708,6 +1763,8 @@ int run(Parameters p) {
             if (p.sweep_diagnostics)
                 history << ",residual_l2,alpha_source,search_reason,objective_evaluations,"
                            "derivative_evaluations,search_upper_hit";
+            if (trace_nss_dr(p))
+                history << ",kappa_exact,D_previous,D_previous_prox,identity_error,z_before,z_after";
             history << '\n';
         }
         if (save_fields) {

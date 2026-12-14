@@ -10,5 +10,9 @@
   {
     "source_sha256": "fc9b7818c90aaa103069ea7d8d5df02a5a30b3c81060d20c4fa4dae8b175586a",
     "compatible_sha256": "9d0837c0ba0bcfb7299e5826dc0376cb7c5852f296566ddbe3705d305d131b1b"
+  },
+  {
+    "source_sha256": "407794f476a0dab33fc39881372a513d7b3eae0f98a243d14a12a18f70911607",
+    "compatible_sha256": "9d0837c0ba0bcfb7299e5826dc0376cb7c5852f296566ddbe3705d305d131b1b"
   }
 ]
