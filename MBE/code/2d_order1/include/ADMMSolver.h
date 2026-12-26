@@ -4,6 +4,7 @@
 #include "Config.h"
 #include "FFTSolver.h"
 #include "Grid.h"
+#include "../../SecADMMSolver.h"
 #include "lineSearch.h"
 
 #include <iosfwd>
@@ -77,6 +78,7 @@ struct ADMMState {
     LiftedField v;
     LiftedField lambda;
     bool has_warm_start = false;
+    secadmm::mbe::History prediction_history{};
 };
 
 // Solve one frozen physical time step. The two ADMM blocks are u and the
@@ -165,6 +167,9 @@ class ADMMSolver {
     // In v -> u order, the next first v update does not use the previous v.
     // Only lam is a useful warm start. While a solve is in progress this flag
     // is false; an unsuccessful solve consequently forces the next cold start.
+    using Shifted = secadmm::mbe::SecADMMSolver<4>;
+    std::unique_ptr<Shifted> shifted;
+    secadmm::mbe::History prediction_history;
     bool has_warm_start = false;
 };
 

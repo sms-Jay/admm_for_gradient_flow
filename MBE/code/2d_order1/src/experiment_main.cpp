@@ -138,12 +138,14 @@ struct ExperimentConfig {
             solver.admm_line_search = true;
         else if (method == "ADMM" && solver.admm_line_search)
             method = "ADMM_J";
+        if (secadmm::mbe::shifted(method)) solver.shifted_method = method;
         validate();
     }
     void validate() const {
         solver.validate();
-        if (method != "ADMM" && method != "ADMM_J" && method != "PSD")
-            throw std::invalid_argument("Method must be ADMM, ADMM_J or PSD.");
+        if (method != "ADMM" && method != "ADMM_J" && method != "PSD" &&
+            !secadmm::mbe::shifted(method))
+            throw std::invalid_argument("Method must be ADMM, ADMM_J, PSD, PADMM or SECADMM.");
         if (method == "PSD" && solver.admm_line_search)
             throw std::invalid_argument("ADMM line search cannot be enabled for PSD.");
         if (method == "PSD" && experiment_mode != "physical")
@@ -351,6 +353,8 @@ save_checkpoint(const fs::path& directory, const ExperimentConfig& config, const
         write_field(out, data.state.v[c]);
     for (std::size_t c = 0; c < 4; ++c)
         write_field(out, data.state.lambda[c]);
+    if (config.method == "SECADMM")
+        data.state.prediction_history.write(out);
     out.flush();
     out.close();
     fs::rename(temporary, finished);
@@ -417,6 +421,8 @@ load_checkpoint(const fs::path& directory, const ExperimentConfig& config, std::
         read_field(in, data.state.v[c], cell_count);
     for (std::size_t c = 0; c < 4; ++c)
         read_field(in, data.state.lambda[c], cell_count);
+    if (config.method == "SECADMM")
+        data.state.prediction_history.read(in, cell_count, false, data.step);
     if (data.step < 0 || data.step > config.solver.time_steps() || warm > 1 ||
         !std::isfinite(data.initial_mean))
         throw std::runtime_error("Checkpoint step/mean is invalid for this continuation.");

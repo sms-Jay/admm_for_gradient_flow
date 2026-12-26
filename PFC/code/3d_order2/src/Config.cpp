@@ -201,8 +201,8 @@ void Config::validate() const {
         throw std::invalid_argument("Invalid PFC configuration.");
     if (!(search_min > 0 && search_min < 1 && search_max > 1 && search_max < 2))
         throw std::invalid_argument("Search requires 0 < min < 1 < max < 2.");
-    if (method != "ADMM" && method != "ADMM_J" && method != "PSD")
-        throw std::invalid_argument("method must be ADMM, ADMM_J or PSD.");
+    if (method != "ADMM" && method != "ADMM_J" && method != "PSD" && !preconditioned())
+        throw std::invalid_argument("method must be ADMM, ADMM_J, PSD, PADMM or SECADMM.");
     if (initial_condition != "smooth" && initial_condition != "random_modes" &&
         initial_condition != "constant" && initial_condition != "mms" && !crystal_growth())
         throw std::invalid_argument("Unknown initial condition.");
@@ -216,10 +216,10 @@ void Config::validate() const {
         throw std::invalid_argument("Residual history requires a positive crystal growth time step.");
     if (crystal_growth()) {
         const auto steps = snapshot_steps();
-        if (source != "none" || frozen_target || method != "ADMM_J" ||
+        if (source != "none" || frozen_target || method == "PSD" ||
             steps.empty() || steps.front() != 0 || steps.back() != time_steps())
             throw std::invalid_argument(
-                "BCC growth requires unforced ADMM_J evolution and snapshots at 0 and T.");
+                "BCC growth requires unforced ADMM-family evolution and snapshots at 0 and T.");
     }
     if (dual_bcc()) {
         const std::array<double, 3> lengths{lx, ly, lz};

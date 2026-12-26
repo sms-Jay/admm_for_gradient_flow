@@ -98,8 +98,9 @@ struct RunConfig {
             solver.admm_line_search = true;
         if (method == "PSD" && solver.admm_line_search)
             throw std::invalid_argument("PSD cannot use admm_line_search.");
-        if (method != "ADMM" && method != "ADMM_J" && method != "PSD")
-            throw std::invalid_argument("method must be ADMM, ADMM_J or PSD.");
+        if (method != "ADMM" && method != "ADMM_J" && method != "PSD" &&
+            !secadmm::mbe::shifted(method))
+            throw std::invalid_argument("method must be ADMM, ADMM_J, PSD, PADMM or SECADMM.");
         if (source != "none" && source != "mms_semidiscrete" &&
             source != "mms_stationary_continuous")
             throw std::invalid_argument("Unknown manufactured source.");
@@ -111,6 +112,8 @@ struct RunConfig {
             throw std::invalid_argument("stop_after must be nonnegative.");
         if (!std::isfinite(random_amplitude) || random_amplitude < 0)
             throw std::invalid_argument("random_amplitude must be nonnegative.");
+        if (secadmm::mbe::shifted(method) && solver.admm_line_search)
+            throw std::invalid_argument("Shifted ADMM does not use a line search.");
         solver.validate();
     }
 
@@ -138,7 +141,7 @@ RunConfig parse(int argc, char** argv) {
         const std::string arg = argv[i];
         if (arg == "--help") {
             std::cout << "Usage: mbe" << MBE_SPATIAL_DIM
-                      << "d_order2 [--config file] [--method ADMM|ADMM_J|PSD]"
+                      << "d_order2 [--config file] [--method ADMM|ADMM_J|PSD|PADMM|SECADMM]"
                          " [--model SS|NSS] [--key value ...]\n";
             std::exit(0);
         }
@@ -331,6 +334,8 @@ void save_checkpoint(const RunConfig& p, int step, const CellField& u_nm1, const
             write_field(out, state.v[j]);
         for (std::size_t j = 0; j < 2 * MBE_SPATIAL_DIM; ++j)
             write_field(out, state.lambda[j]);
+        if (p.method == "SECADMM")
+            state.prediction_history.write(out);
     }
     out.close();
     fs::rename(temporary, path);
@@ -367,6 +372,8 @@ int load_checkpoint(const RunConfig& p, CellField& u_nm1, CellField& u_n, mbe::B
         }
         for (std::size_t j = 0; j < 2 * MBE_SPATIAL_DIM; ++j)
             read_field(in, state.lambda[j]);
+        if (p.method == "SECADMM")
+            state.prediction_history.read(in, u_n.size(), true, step);
         solver.import_state(state);
     }
     return step;
@@ -424,9 +431,11 @@ int run(const RunConfig& p) {
     fs::create_directories(p.directory);
     const Grid grid = make_grid(p.solver);
     mbe::configure_parallelism(p.solver.num_threads);
-    const auto method = p.method == "PSD" ? mbe::BDF2Method::psd
-                                          : p.method == "ADMM_J" ? mbe::BDF2Method::admm_search
-                                                                 : mbe::BDF2Method::admm;
+    const auto method = p.method == "PADMM" ? mbe::BDF2Method::padmm
+                       : p.method == "SECADMM" ? mbe::BDF2Method::secadmm
+                       : p.method == "PSD" ? mbe::BDF2Method::psd
+                       : p.method == "ADMM_J" ? mbe::BDF2Method::admm_search
+                       : mbe::BDF2Method::admm;
     mbe::BDF2Solver solver(grid, p.solver, method);
     CellField u_nm1 = grid.make_cell_field(), u_n = grid.make_cell_field();
     CellField candidate = grid.make_cell_field(), forcing;
@@ -525,6 +534,7 @@ int run(const RunConfig& p) {
         record(0, "initial", d0, 0.0);
         mbe::Config startup_config = p.solver;
         startup_config.admm_line_search = false;
+        if (secadmm::mbe::shifted(p.method)) startup_config.shifted_method = p.method;
         mbe::ADMMSolver startup(grid, startup_config);
         mbe::SolveOptions options;
         if (manufactured) {
@@ -535,6 +545,11 @@ int run(const RunConfig& p) {
         if (!first.accepted) {
             record_summary("failed");
             throw std::runtime_error("First-order convex-split startup failed.");
+        if (p.method == "PADMM" && p.solver.warm_start) {
+            auto accepted = startup.export_state();
+            solver.import_state({std::move(accepted.v), std::move(accepted.lambda),
+                                 accepted.has_warm_start, {}});
+        }
         }
         u_nm1.swap(u_n);
         u_n.swap(candidate);

@@ -4,6 +4,7 @@
 #include "BDF2FFTSolver.h"
 #include "BDF2Config.h"
 #include "Grid.h"
+#include "../../SecADMMSolver.h"
 #include "lineSearch.h"
 
 #include <cstdint>
@@ -13,7 +14,7 @@
 
 namespace mbe {
 
-enum class BDF2Method { admm, admm_search, psd };
+enum class BDF2Method { admm, admm_search, psd, padmm, secadmm };
 
 struct BDF2Diagnostics {
     int iterations = 0;
@@ -96,6 +97,7 @@ struct BDF2ADMMState {
     LiftedField v;
     LiftedField lambda;
     bool has_warm_start = false;
+    secadmm::mbe::History prediction_history{};
 };
 
 class BDF2Solver {
@@ -109,7 +111,7 @@ class BDF2Solver {
         return frozen_target;
     }
     BDF2ADMMState export_state() const {
-        return {v, lambda, has_warm_start};
+        return {v, lambda, has_warm_start, prediction_history};
     }
     void import_state(const BDF2ADMMState& state);
 
@@ -140,6 +142,9 @@ class BDF2Solver {
     LiftedField lambda;
     LiftedField force;
     std::unique_ptr<NSSLineSearch> nss_search;
+    using Shifted = secadmm::mbe::SecADMMSolver<4>;
+    std::unique_ptr<Shifted> shifted;
+    secadmm::mbe::History prediction_history;
     bool has_warm_start = false;
 };
 

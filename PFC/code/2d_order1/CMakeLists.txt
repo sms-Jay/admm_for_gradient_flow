@@ -9,7 +9,9 @@ add_library(pfc2d_core STATIC
     "${MBE_2D_ROOT}/src/Grid.cpp"
     src/Config.cpp src/StepTarget.cpp src/NonlinearSolver.cpp
     src/lineSearch.cpp src/ADMMSolver.cpp src/PSDSolver.cpp)
-target_include_directories(pfc2d_core PUBLIC include "${MBE_2D_ROOT}/include")
+target_sources(pfc2d_core PRIVATE ../SecADMMSolver.h ../PFCSecantDriver.h
+    ../../../common/SecantADMM.h)
+target_include_directories(pfc2d_core PUBLIC include .. "${MBE_2D_ROOT}/include")
 target_compile_features(pfc2d_core PUBLIC cxx_std_17)
 set_target_properties(pfc2d_core PROPERTIES CXX_EXTENSIONS OFF)
 option(PFC_ENABLE_OPENMP "Enable OpenMP parallel computation" ON)
@@ -28,6 +30,12 @@ target_compile_definitions(pfc2d PRIVATE
 target_link_libraries(pfc2d PRIVATE pfc2d_core)
 include(CTest)
 if(BUILD_TESTING)
+    add_test(NAME pfc2d_restart_tests COMMAND ${CMAKE_COMMAND}
+        -DEXE=$<TARGET_FILE:pfc2d> -DDIM=2 -P ${CMAKE_CURRENT_SOURCE_DIR}/../tests/checkRestart.cmake)
+    add_executable(pfc2d_secant_tests ../tests/secantTests.cpp)
+    target_link_libraries(pfc2d_secant_tests PRIVATE pfc2d_core)
+    target_compile_definitions(pfc2d_secant_tests PRIVATE PFC_DIM=2 PFC_ORDER=1)
+    add_test(NAME pfc2d_secant_tests COMMAND pfc2d_secant_tests)
     add_executable(pfc2d_solver_tests tests/solverTests.cpp)
     target_link_libraries(pfc2d_solver_tests PRIVATE pfc2d_core)
     add_test(NAME pfc2d_solver_tests COMMAND pfc2d_solver_tests)

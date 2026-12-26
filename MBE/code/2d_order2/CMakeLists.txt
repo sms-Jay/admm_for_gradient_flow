@@ -9,6 +9,7 @@ add_library(mbe2d_order2_core STATIC
     ${ORDER1}/src/InitialCondition.cpp
     ${ORDER1}/src/ADMMSolver.cpp
     src/BDF2Solver.cpp)
+target_sources(mbe2d_order2_core PRIVATE ../SecADMMSolver.h ../../../common/SecantADMM.h)
 target_include_directories(mbe2d_order2_core PUBLIC ${ORDER1}/include include)
 target_compile_features(mbe2d_order2_core PUBLIC cxx_std_17)
 target_compile_definitions(mbe2d_order2_core PUBLIC MBE_SPATIAL_DIM=2)

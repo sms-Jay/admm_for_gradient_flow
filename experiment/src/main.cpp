@@ -13,11 +13,13 @@ int main(int argc, char** argv) {
             std::string key = argv[i];
             if (key == "--help") {
                 std::cout << "phase_experiment --config case.cfg [--key value]\n"
-                             "Use run_experiment.ps1 -List for E1-E7 configurations.\n";
+                             "E12 solvers: SECADMM, PADMM. Also ADMM, ADMM_J and PSD.\nUse run_experiment.ps1 -List for E1-E7 configurations.\n";
                 return 0;
             }
             if (++i == argc || key.rfind("--", 0) != 0)
                 throw std::runtime_error("Expected --key value.");
+            if (key == "--padmm_oracle" && std::string(argv[i]) == "true")
+                return experiment::padmm_oracle();
             if (key == "--self_check") {
                 if (std::string(argv[i]) != "true")
                     throw std::runtime_error("Use --self_check true.");

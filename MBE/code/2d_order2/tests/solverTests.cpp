@@ -1,5 +1,6 @@
 #include "BDF2Solver.h"
 #include "Parallel.h"
+#include "../../tests/SecADMMTests.h"
 
 #include <algorithm>
 #include <cmath>
@@ -65,9 +66,16 @@ void test_model(mbe::MBEModel model) {
     require(std::abs(finite_difference - analytic) < 1e-6 * std::max(1.0, std::abs(analytic)),
             "BDF2 target derivative mismatch.");
 
+    shifted_test::run(grid, config, old);
+    if (config.is_nss()) {
+        auto beta_one = config;
+        beta_one.beta = 1.0;
+        shifted_test::run(grid, beta_one, old);
+    }
     auto solutions = std::vector<mbe::CellField>{};
     for (const auto method :
-         {mbe::BDF2Method::admm, mbe::BDF2Method::admm_search, mbe::BDF2Method::psd}) {
+         {mbe::BDF2Method::admm, mbe::BDF2Method::admm_search, mbe::BDF2Method::psd,
+          mbe::BDF2Method::padmm, mbe::BDF2Method::secadmm}) {
         mbe::BDF2Solver solver(grid, config, method);
         auto candidate = grid.make_cell_field();
         mbe::BDF2SolveOptions options;

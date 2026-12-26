@@ -21,7 +21,15 @@ struct Parameters {
     std::string rho_policy = "fixed_numerical_baseline";
     double amplitude = .1, rho = 1, beta = 2, mobility = 1, sigma = .125;
     double fixed_alpha = 1;
+    std::string sec_variant="opt";
+    bool regularity_safe=false,grid_normalized=false;
+    bool shifted() const {
+        return method=="SECADMM" ||
+               method=="PREDICT" || method=="SECANT" || method=="PADMM_OPT" ||
+               (method=="PADMM" && study=="E12");
+    }
     bool sweep_diagnostics = false;
+    bool reuse_accepted = false, padmm_diagnostics = false;
     double tolerance = 1e-8, state_tolerance = 1e-8, seed = 2026, radius = 18;
     double absolute_tolerance = 0;
     bool cold = false, full_state = false, capture = false, resume = false, restart = true;
@@ -32,4 +40,5 @@ struct Parameters {
 };
 int run(Parameters parameters);
 int self_check();
+int padmm_oracle();
 }

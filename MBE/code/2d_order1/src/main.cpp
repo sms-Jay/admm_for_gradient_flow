@@ -40,6 +40,7 @@ void print_usage() {
               << "  --Nx 96 --Ny 64 --Lx 9.42477796076938 --Ly 6.283185307179586\n"
               << "  --tau 0.01 --T 0.1 --rho 1 --warm_start true\n"
               << "  --admm_line_search true --line_search_min 0.5 --line_search_max 1.8\n"
+              << "  --method ADMM|ADMM_J|PADMM|SECADMM\n"
               << "  --model NSS --beta 2  (default model: SS)\n"
               << "  --initial_condition smooth_modes --save_inner_history true\n\n"
               << "  --num_threads 16  (0 uses the OpenMP environment)\n\n"
@@ -220,6 +221,7 @@ void save_run_info(const fs::path& filename,
                      "+theta*Bstar_h(f(B_h(u)))-theta*K_h(un)); theta=mobility*tau\n")
            << "norm_weight=h^2\n"
            << "initial_condition=" << config.initial_condition << '\n';
+    if (!config.shifted_method.empty()) output << "method=" << config.shifted_method << '\n';
     if (config.admm_line_search) {
         output << "admm_line_search=true\nline_search_min=" << config.line_search_min
                << "\nline_search_max=" << config.line_search_max << '\n';
@@ -286,6 +288,8 @@ int run_simulation(const Config& config) {
         {
             auto actual_config = open_output(output_directory / "config_used.cfg");
             config.write(actual_config);
+            if (!config.shifted_method.empty())
+                actual_config << "method=" << config.shifted_method << '\n';
             actual_config.flush();
         }
         save_run_info(output_directory / "run_info.txt",

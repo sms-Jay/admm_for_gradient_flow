@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.16)
+project(frozen_problems LANGUAGES CXX)
+get_filename_component(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+set(MBE "${ROOT}/MBE/code/2d_order1")
+set(PFC "${ROOT}/PFC/code/2d_order2")
+configure_file("${PFC}/include/FFTSolver.h" "${CMAKE_CURRENT_BINARY_DIR}/PFCTransforms.h" COPYONLY)
+
+# Give the private driver two independent on/off controls and a way to
+# observe the iteration after the tolerance is reached. No production edit.
+set(SOURCE "${ROOT}/experiment/src/Experiment.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SOURCE}")
+file(READ "${SOURCE}" engine)
+string(REPLACE "struct Solver {" "struct Solver { bool with_predictor=true, with_secant=true, continue_only=false;" engine "${engine}")
+string(REGEX REPLACE "opt[.]secant=p[.]method[^;]*;" "opt.secant=with_secant;" engine "${engine}")
+string(REPLACE "if(available>=2)" "if(with_predictor && available>=2)" engine "${engine}")
+string(REPLACE "if (passes) {" "if (passes && !continue_only) {" engine "${engine}")
+foreach(check "opt.secant=with_secant;" "if(with_predictor && available>=2)" "if (passes && !continue_only) {")
+  string(FIND "${engine}" "${check}" pos)
+  if(pos EQUAL -1)
+    message(FATAL_ERROR "Unexpected solver layout. Check ${check}")
+  endif()
+endforeach()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/frozen_core.inc" "${engine}")
+find_package(OpenMP REQUIRED COMPONENTS CXX)
+add_executable(frozen_problems driver.cpp "../../src/SecProfile.cpp"
+    "${MBE}/src/Grid.cpp" "${MBE}/src/NonlinearSolver.cpp" "${MBE}/src/lineSearch.cpp"
+    "${PFC}/src/NonlinearSolver.cpp" "${PFC}/src/lineSearch.cpp")
+target_include_directories(frozen_problems PRIVATE "${ROOT}" "../../include" "${CMAKE_CURRENT_BINARY_DIR}" "${MBE}/include" "${PFC}/include")
+target_compile_features(frozen_problems PRIVATE cxx_std_17)
+target_link_libraries(frozen_problems PRIVATE OpenMP::OpenMP_CXX)
+if(WIN32)
+  target_link_libraries(frozen_problems PRIVATE psapi)
+endif()

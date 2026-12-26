@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 *.[Pp][Dd][Ff]
 *.[Cc][Ss][Vv]
+*.[Cc][Ss][Vv].[Gg][Zz]
 *.[Tt][Ss][Vv]
 *.xlsx
 *.mat
@@ -24,3 +25,8 @@ __pycache__/
 /paper_cas/
 /paper_siam/
 /paper_sinum/
+/SecADMM_delivery/
+/SecADMM_Codex_Handoff/
+/SecADMM_Codex.md
+/SecADMM_revision.md
+/CODEX_PR_SHIFT.md

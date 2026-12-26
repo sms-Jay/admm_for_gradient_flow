@@ -1,4 +1,8 @@
 #include "Experiment.h"
+#include "SecProfile.h"
+#include "MBE/code/SecADMMSolver.h"
+#include "PFC/code/SecADMMSolver.h"
+#include <type_traits>
 #include "PFCTransforms.h"
 #include "Parallel.h"
 #include <algorithm>
@@ -66,6 +70,12 @@ std::string trim(std::string s) {
 }
 void Parameters::set(const std::string& raw, const std::string& text) {
     const auto key = trim(raw), value = trim(text);
+    if (key=="sec_variant") {sec_variant=value;return;}
+    if (key=="grid_normalized" || key=="regularity_safe") {
+        if(value!="true" && value!="false") throw std::runtime_error("Expected true/false");
+        (key=="grid_normalized"?grid_normalized:regularity_safe)=value=="true";
+        return;
+    }
     if (key == "benchmark") { benchmark = value; return; }
     if (key == "role") { role = value; return; }
     if (key == "restart") {
@@ -338,6 +348,12 @@ void Parameters::set(const std::string& raw, const std::string& text) {
         sweep_diagnostics = value == "true";
         return;
     }
+    if (key == "reuse_accepted" || key == "padmm_diagnostics") {
+        if (value != "true" && value != "false")
+            throw std::runtime_error("Expected a boolean for " + key);
+        (key == "reuse_accepted" ? reuse_accepted : padmm_diagnostics) = value == "true";
+        return;
+    }
     if (key == "cold") {
         if (value != "true" && value != "false")
             throw std::runtime_error("Expected boolean: " + key);
@@ -371,11 +387,19 @@ void Parameters::validate() {
         ly = lx;
     if (model != "SS" && model != "NSS" && model != "PFC")
         throw std::runtime_error("Unknown model.");
-    if (method != "ADMM" && method != "ADMM_J" && method != "PSD")
+    if (method != "ADMM" && method != "ADMM_J" && method != "PSD" &&
+        method != "PADMM" && method != "PR" && !shifted())
         throw std::runtime_error("Unknown method.");
+    if(grid_normalized && !(absolute_tolerance>0)) throw std::runtime_error("Set grid tolerance.");
+    if(shifted() && (mode=="algebra" || full_state)) throw std::runtime_error("Use the original residual in time stepping.");
+    const std::string variants=" opt cardano cold_newton normalized precompute ";
+    if(sec_variant.empty() || sec_variant.find(' ')!=std::string::npos || variants.find(" "+sec_variant+" ")==std::string::npos)
+        throw std::runtime_error("Unknown sec_variant.");
+    if (padmm_diagnostics && (method != "PADMM" || study != "E11"))
+        throw std::runtime_error("PADMM diagnostics require the E11 PADMM driver.");
     if (!(fixed_alpha > 0 && fixed_alpha < 2) || (method != "ADMM" && fixed_alpha != 1))
         throw std::runtime_error("Fixed relaxation requires method=ADMM and 0 < fixed_alpha < 2.");
-    if (sweep_diagnostics && method == "PSD")
+    if (sweep_diagnostics && method != "ADMM" && method != "ADMM_J")
         throw std::runtime_error("Sweep diagnostics are available for ADMM and ADMM_J.");
     if (checkpoint_every < 0 || stop_after < 0 || stop_after > steps || seed != std::floor(seed) ||
         seed >= 18446744073709551616.0)
@@ -414,6 +438,11 @@ void Parameters::write(std::ostream& out) const {
     out << "study=" << study << '\n';
     out << "model=" << model << '\n';
     out << "method=" << method << '\n';
+    if(study=="E12" || shifted() || grid_normalized)
+        out<<"sec_variant="<<sec_variant<<"\nregularity_safe="<<(regularity_safe?"true":"false")
+           <<"\ngrid_normalized="<<(grid_normalized?"true":"false")<<'\n';
+    if (reuse_accepted) out << "reuse_accepted=true\n";
+    if (padmm_diagnostics) out << "padmm_diagnostics=true\n";
     if (fixed_alpha != 1 || sweep_diagnostics)
         out << "fixed_alpha=" << fixed_alpha << '\n';
     if (sweep_diagnostics)
@@ -473,6 +502,8 @@ class Target {
     const Grid& grid;
     const Parameters& p;
     FFTSolver fft;
+    SecProfile profile;
+    double residual_work=nan, energy_dissipation=nan, previous_energy=nan, energy_bound=nan;
     bool pfc, second = false;
     double tau, s, a = 1, eta = 0, mean, c;
     CellField k, q, b, old, older, forcing, work, work2, nonlinear;
@@ -495,11 +526,15 @@ class Target {
             }
     }
     void forward(const CellField& u, FourierField& z) {
+        const auto start=Clock::now();
         fft.forward(u, z);
+        profile.forward+=seconds(start);
         ++forward_count;
     }
     void inverse(const FourierField& z, CellField& u) {
+        const auto start=Clock::now();
         fft.inverse(z, u);
+        profile.inverse+=seconds(start);
         ++inverse_count;
     }
     void project(CellField& u) const {
@@ -727,7 +762,10 @@ class Target {
             source_work = dot(work, increment) / p.mobility;
         } else
             source_work = dot(forcing, increment) / p.mobility;
-        return (second ? modified_energy : energy) - previous + dissipation - dot(r, increment) -
+        residual_work = dot(r, increment);
+        energy_dissipation = dissipation;
+        previous_energy = previous;
+        return (second ? modified_energy : energy) - previous + dissipation - residual_work -
                source_work;
     }
     double physical_residual(const CellField& u) {
@@ -765,9 +803,42 @@ class Target {
     }
 };
 
+// The stored multiplier always belongs to the original constraint Bu-v=0.
+// Only the two penalties change when part of Q is assigned to F.
+struct ShiftParams {
+    double shift = nan, mu = nan, L = nan, rho = nan, s_lin = nan, t_prox = nan, q_est = nan;
+};
+ShiftParams split_parameters(Target& t) {
+    const auto& p = t.p;
+    if (p.method == "PR")
+        return {0, nan, nan, p.rho, p.rho, p.rho, nan};
+    double c = std::numeric_limits<double>::infinity(), peak = 0;
+    if (p.model == "SS") t.grid.B_h(t.old, t.slope);
+    const bool nss = p.model == "NSS";
+#pragma omp parallel for schedule(static) num_threads(p.threads) if (t.k.size()>2048) reduction(min:c) reduction(max:peak)
+    for (std::size_t i = 0; i < t.k.size(); ++i) {
+        if (t.k[i] > 0) c = std::min(c, t.pfc ? t.q[i] : t.q[i]/t.k[i]);
+        if (nss) continue;
+        double a = 0;
+        if (t.pfc) a = t.old[i]*t.old[i];
+        else for (int j=0; j<4; ++j) a += t.slope[j][i]*t.slope[j][i];
+        peak = std::max(peak,a);
+    }
+    const double mu = nss ? p.beta-1 : 0, L = nss ? p.beta+.125 : 3*peak;
+    const double rho = std::sqrt((c+mu)*(c+L)), tp = rho+c;
+    const double sl = (c*(mu+L)+mu*L)/tp; // valid also for a zero quartic input
+    const double sum = std::sqrt(c+mu)+std::sqrt(c+L), q = (L-mu)/(sum*sum);
+    if (!(c>0 && mu>=0 && L>=mu && rho>0 && sl>=0 && tp>0 && q>=0 && q<=1 &&
+          std::isfinite(c+L+rho+tp+sl) &&
+          std::abs(tp-sl-2*c)<=32*std::numeric_limits<double>::epsilon()*tp))
+        throw std::runtime_error("Invalid PADMM splitting parameters.");
+    return {c,mu,L,rho,sl,tp,q};
+}
+
 struct AbsoluteVerification {
     int first_below_tolerance = -1;
     double maintained_residual = nan, grid_residual = nan, seconds = 0;
+    double scale=1;
     std::uint64_t forward_fft = 0, inverse_fft = 0;
 };
 
@@ -809,6 +880,10 @@ struct NSSIncrement {
 
 struct Iteration {
     AbsoluteVerification absolute;
+    ShiftParams parameters;
+    bool reused = false;
+    double acceptance_seconds = 0, verification_cpu = 0, diagnostic_seconds = 0;
+    std::uint64_t acceptance_fft = 0;
     int k = 0, common_k = -1, searches = 0, ordinary_corrections = 0;
     double residual = nan, primal = nan, dual = nan, alpha = 1, common_seconds = nan, elapsed = 0;
     double energy = nan, modified = nan, certificate = nan, physical = nan;
@@ -816,6 +891,13 @@ struct Iteration {
     double cpu_seconds = 0;
     std::string stop_reason = "iteration_limit";
     bool accepted = false, warm = false;
+};
+// Optional observations at the residual check, before energy certification.
+// Keeping the trace in memory excludes per-iteration file I/O.
+struct GridObservation {
+    AbsoluteVerification residual;
+    std::uint64_t forward, inverse;
+    double seconds;
 };
 struct Solver {
     Target& t;
@@ -827,11 +909,253 @@ struct Solver {
     bool warm = false;
     bool spectral_state = false;
     std::ostream* absolute_history = nullptr;
+    std::vector<GridObservation>* observations = nullptr;
+    // Denominator used by the maintained projected-gradient test, per solve.
+    double normalization_scale = 1.0;
+    using MBESec=secadmm::mbe::SecADMMSolver<4>;
+    using PFCSec=secadmm::pfc::SecADMMSolver;
+    MBESec mbe_sec;
+    PFCSec pfc_sec;
+    CellField previous2;
+    double coercivity[2]={0,0};
+    double s_before=nan,s_raw=nan,s_denom=nan;
+    int predict_count=0;
+    bool prediction_enabled() const {
+        return p.method=="SECADMM" || p.method=="PREDICT";
+    }
+    template<class K>
+    void sec_sweep(K& kernel,Iteration& out,int step) {
+        constexpr bool scalar=std::is_same_v<K,PFCSec>;
+        using V=typename K::View;
+        V x,w,mult,Y,pred;
+        if constexpr(scalar) {
+            x={u.data()}; w={scalar_v.data()}; mult={scalar_lambda.data()};
+            Y={linear.data()}; pred={trial.data()};
+        } else {
+            x=K::view(Bu); w=K::view(v); mult=K::view(lambda);
+            Y=K::view(force); pred=K::view(Btrial);
+        }
+        auto& z=t.profile;
+        auto& opt=kernel.options;
+        const auto& variant=p.sec_variant;
+        const auto n=u.size();
+        const bool initial=!out.k;
+        auto tic=Clock::now();
+        bool predicted=false;
+        predict_count=0;
+        if(initial) {
+            opt={};
+            opt.secant=p.method!="PADMM" && p.method!="PADMM_OPT" && p.method!="PREDICT";
+            if(variant=="cold_newton") opt.root=secadmm::Root::cold;
+            if(variant=="normalized") opt.root=secadmm::Root::normalized;
+            if(variant=="cardano") opt.root=secadmm::Root::analytic;
+            if(!scalar) t.grid.B_h(u,Bu);
+            double& c=coercivity[t.second];
+            if(!c) {
+                if constexpr(scalar) c=K::coercivity(t.q);
+                else {
+                    c=std::numeric_limits<double>::infinity();
+                    for(std::size_t i=1;i<n;++i) c=std::min(c,t.q[i]/t.k[i]);
+                }
+            }
+            kernel.begin(c,x,w);
+            z.parameters+=seconds(tic);
+            tic=Clock::now();
+            if(prediction_enabled()){
+                const bool window=(p.mode=="window" && !p.restart) || p.mode=="replay";
+                const bool safe=p.regularity_safe && !scalar && !window;
+                const int available=step+int(window);
+                if(available>=2) {
+                    predict_count=std::min(3,available-int(safe));
+                    predicted=true;
+                    ++z.predictions;
+                    // B is linear. Extrapolate the accepted scalar arrays first.
+#pragma omp parallel for simd schedule(static) num_threads(p.threads) if(n>=2048)
+                    for(std::size_t i=0;i<n;++i) {
+                        const double a=t.old[i],diff=a-t.older[i];
+                        trial[i]=predict_count==3?3*diff+previous2[i]:(predict_count==2?a+diff:a);
+                    }
+                    if constexpr(!scalar) t.grid.B_h(trial,Btrial);
+                } else {
+                    for(auto ptr:mult) std::fill_n(ptr,n,0.);
+                }
+            }
+            z.prediction+=seconds(tic);
+        }
+        if(!predicted) ++z.prox_calls;
+        kernel.sweep(x,w,mult,Y,predicted?&pred:nullptr);
+        if(predicted) z.secant+=kernel.proximal_seconds;
+        else z.proximal+=kernel.proximal_seconds;
+        z.secant+=kernel.secant_seconds;
+        z.secants+=opt.secant;
+        z.clamps+=kernel.clamped;
+        z.tiny+=kernel.tiny;
+        z.fallbacks+=kernel.fallbacks;
+        s_before=kernel.previous_s; s_raw=kernel.raw; s_denom=kernel.denominator;
+        out.parameters={kernel.shift,kernel.mu,kernel.L,s_before+kernel.shift,kernel.s,kernel.t,nan};
+        if(kernel.t-kernel.s+1e-14*kernel.t<kernel.shift)
+            throw std::runtime_error("SecADMM guard failure");
+        tic=Clock::now();
+        if constexpr(!scalar) {
+            t.grid.Bstar_h(force,linear);
+            z.adjoint+=seconds(tic);
+        }
+        t.forward(linear,uhat);
+        tic=Clock::now();
+        if(variant=="precompute") {
+            if(scalar) uhat[0]=n*t.mean;
+#pragma omp parallel for simd schedule(static) num_threads(p.threads) if(n>=2048)
+            for(std::size_t i=scalar?1:0;i<n;++i) d[i]=t.q[i]+kernel.s*(scalar?1:t.k[i]);
+#pragma omp parallel for schedule(static) num_threads(p.threads) if(n>=2048)
+            for(std::size_t i=scalar?1:0;i<n;++i) uhat[i]=(t.rhs[i]+uhat[i])/d[i];
+        } else if constexpr(scalar) K::solve_modes(uhat,t.q,t.rhs,kernel.s,t.mean,p.threads);
+        else {
+#pragma omp parallel for schedule(static) num_threads(p.threads) if(n>=2048)
+            for(std::size_t i=0;i<n;++i) uhat[i]=(t.rhs[i]+uhat[i])/(t.q[i]+kernel.s*t.k[i]);
+        }
+        z.fourier+=seconds(tic);
+        t.inverse(uhat,u);
+        ++z.linear_solves; z.linear_fft+=2;
+        if constexpr(!scalar) {
+            tic=Clock::now();
+            t.grid.B_h(u,Bu);
+            z.gradient+=seconds(tic);
+        }
+    }
+    void sec_finish(Iteration& out){
+        const auto tic=Clock::now();
+        double sum=0;
+        const double s=out.parameters.s_lin;
+        const auto n=u.size();
+#pragma omp parallel for schedule(static) num_threads(p.threads) if(n>=2048) reduction(+:sum)
+        for(std::size_t i=0;i<n;++i) {
+            if(t.pfc){
+                scalar_lambda[i]=s*u[i]-linear[i];
+                const double a=u[i]-scalar_v[i]; sum+=a*a;
+            }else for(int j=0;j<4;++j){
+                lambda[j][i]=s*Bu[j][i]-force[j][i];
+                const double a=Bu[j][i]-v[j][i]; sum+=a*a;
+            }
+        }
+        out.primal=std::sqrt(t.grid.get_h2()*sum);
+        out.dual=s*out.primal;
+        t.profile.multiplier+=seconds(tic);
+    }
     Solver(Target& target)
         : t(target), p(t.p), u(t.k.size()), trial(u.size()), d(u.size()), r(u.size()),
           linear(u.size()), scalar_v(u.size()), scalar_lambda(u.size()), trial_lambda(u.size()), direct_r(u.size()),
           Bu(t.grid.make_lifted_field()), Btrial(Bu), Bd(Bu), v(Bu), lambda(Bu), lambda_trial(Bu),
-          force(Bu), spectrum(u.size()), dhat(u.size()), uhat(u.size()), nss(t.grid) {}
+          force(Bu), spectrum(u.size()), dhat(u.size()), uhat(u.size()), nss(t.grid),
+          mbe_sec(u.size(),p.threads,p.model=="NSS",p.beta), pfc_sec(u.size(),p.threads),
+          previous2(prediction_enabled()?u.size():0) {}
+    std::ostream* diagnostic_history = nullptr;
+
+    // One reflected pair, with no ADMM predictor or subsequent relaxation.
+    // force/linear hold y, Bd/trial_lambda hold the half-step multiplier.
+    bool padmm_sweep(Iteration& out) {
+        const double s = out.parameters.s_lin, tp = out.parameters.t_prox;
+        const auto n = u.size();
+        double error = 0;
+        if (t.pfc) {
+            mbe::pfc::proximal_quartic(u, scalar_lambda, tp, scalar_v);
+#pragma omp parallel for schedule(static) num_threads(p.threads) if (n>2048) reduction(max:error)
+            for (std::size_t i=0; i<n; ++i) {
+                const double z = scalar_v[i], w = tp*u[i]+scalar_lambda[i];
+                const double half = z*z*z;
+                trial_lambda[i] = half;
+                linear[i] = s*z-half;
+                const double err = std::abs(half+tp*z-w)/(1+std::abs(w));
+                error = std::isfinite(err) ? std::max(error,err) : 1.;
+            }
+        } else {
+            // Bu is populated at initialization and on every update below.
+            NonlinearSolver::proximal_from_gradient(Bu,lambda,tp,v,t.model(),p.beta);
+            NonlinearSolver::convex_gradient(v,t.model(),p.beta,Bd);
+#pragma omp parallel for schedule(static) num_threads(p.threads) if (n>2048) reduction(max:error)
+            for (std::size_t i=0; i<n; ++i)
+                for (int j=0; j<4; ++j) {
+                    const double z=v[j][i], w=tp*Bu[j][i]+lambda[j][i], half=Bd[j][i];
+                    force[j][i] = s*z-half;
+                    const double err = std::abs(half+tp*z-w)/(1+std::abs(w));
+                    error = std::isfinite(err) ? std::max(error,err) : 1.;
+                }
+            t.grid.Bstar_h(force,linear);
+        }
+        if (error>1e-10) return false;
+        t.forward(linear,spectrum);
+        if (t.pfc) uhat[0]=n*t.mean;
+#pragma omp parallel for schedule(static) num_threads(p.threads) if (n>2048)
+        for (std::size_t i=t.pfc ? 1 : 0; i<n; ++i)
+            uhat[i]=(t.rhs[i]+spectrum[i])/(t.q[i]+s*(t.pfc ? 1 : t.k[i]));
+        t.inverse(uhat,u);
+        if (!t.pfc) t.grid.B_h(u,Bu);
+        double primal=0,dual=0;
+#pragma omp parallel for schedule(static) num_threads(p.threads) if (n>2048) reduction(+:primal,dual)
+        for (std::size_t i=0; i<n; ++i) {
+            for (int j=0; j<(t.pfc ? 1 : 4); ++j) {
+                const double x = t.pfc ? u[i] : Bu[j][i];
+                const double gap = x-(t.pfc ? scalar_v[i] : v[j][i]);
+                const double half = t.pfc ? trial_lambda[i] : Bd[j][i];
+                double& lam = t.pfc ? scalar_lambda[i] : lambda[j][i];
+                lam = s*x-(t.pfc ? linear[i] : force[j][i]);
+                primal += gap*gap;
+                dual += (half-lam)*(half-lam);
+            }
+        }
+        out.primal = std::sqrt(primal*t.grid.get_h2());
+        out.dual = std::sqrt(dual*t.grid.get_h2());
+        return true;
+    }
+
+    // Per-solve observer. Do not transfer w between problems or charge it to a method.
+    struct Observer {
+        CellField previous, kr;
+        double last_step = nan, last_norm = nan;
+        void record(Solver& a, int step, Iteration& it) {
+            const auto start = Clock::now();
+            auto& t=a.t;
+            const auto& sp=it.parameters;
+            double k1=nan,k2=nan,inc=nan,ratio=nan,cx=nan,cv=nan;
+            if (t.pfc && a.p.absolute_tolerance>0) {
+                t.grid.K_h(a.r,kr); k1=t.norm(kr);
+                t.grid.K_h(a.direct_r,kr); k2=t.norm(kr);
+            }
+            if (a.p.padmm_diagnostics) {
+                const auto n=a.u.size();
+                if (!it.k) previous.resize((t.pfc?1:4)*n);
+                double d2=0,w2=0;
+                cx=0;
+                if (it.k) cv=0;
+                const auto hessian = [&](double r2) {
+                    return a.p.model=="NSS" ? a.p.beta+(r2-1)/((1+r2)*(1+r2)) : 3*r2;
+                };
+                for (std::size_t i=0; i<n; ++i) {
+                    double x2=0,v2=0;
+                    for (int j=0; j<(t.pfc?1:4); ++j) {
+                        double x=t.pfc?a.u[i]:a.Bu[j][i], v=t.pfc?a.scalar_v[i]:a.v[j][i];
+                        x2+=x*x; v2+=v*v;
+                        double w=sp.t_prox*x+(t.pfc?a.scalar_lambda[i]:a.lambda[j][i]);
+                        double& old=previous[n*j+i];
+                        d2+=(w-old)*(w-old); w2+=w*w; old=w;
+                    }
+                    cx=std::max(cx,hessian(x2));
+                    if (it.k) cv=std::max(cv,hessian(v2));
+                }
+                const double wn=std::sqrt(t.grid.get_h2()*w2);
+                if (it.k) inc=std::sqrt(t.grid.get_h2()*d2);
+                if (it.k>=2 && last_step>1e-11*std::max({1.,last_norm,wn}))
+                    ratio=inc/last_step;
+                last_step=inc;
+                last_norm=wn;
+            }
+            const double dt=seconds(start);
+            it.diagnostic_seconds+=dt;
+            *a.diagnostic_history << step << ',' << it.k << ',' << it.absolute.maintained_residual
+                << ',' << it.absolute.grid_residual << ',' << k1 << ',' << k2 << ',' << inc << ','
+                << ratio << ',' << sp.q_est << ',' << cx << ',' << cv << ',' << sp.L << ','
+                << (cx>sp.L || cv>sp.L) << ',' << (ratio>sp.q_est) << ",0," << dt << '\n';
+        }
+    };
     double search(bool psd, LineSearchResult* diagnostics = nullptr) {
         long double c0 = t.dot(r, d), c1 = 0, c2 = 0, c3 = 0;
         for (std::size_t i = 0; i < dhat.size(); ++i)
@@ -892,10 +1216,24 @@ struct Solver {
         const auto start = Clock::now();
         const double cpu_start = process_cpu_seconds();
         Iteration out;
-        const bool reuse_spectrum = spectral_state && u == guess;
-        u = guess;
+        const bool sec=p.shifted();
+        const bool predicted=sec && prediction_enabled();
+        const bool safe=predicted && p.regularity_safe && !t.pfc && step==1 && p.mode=="evolution";
+        s_before=s_raw=s_denom=nan; predict_count=0;
+        const bool reuse_spectrum = !safe && spectral_state && u == guess;
+        const auto copy_start=Clock::now();
+        if(safe) std::fill(u.begin(),u.end(),t.mean);
+        else u = guess;
+        t.profile.copy+=seconds(copy_start);
         const bool psd = p.method == "PSD";
-        if (!warm || p.cold) {
+        const bool two_param = !sec && (p.method=="PADMM" || p.method=="PR");
+        const bool e11 = (p.study=="E11" || p.study=="E12");
+        Observer observer;
+        if (two_param) out.parameters=split_parameters(t);
+        else if (!psd && !sec) out.parameters.rho=p.rho;
+        out.reused = !predicted && !psd && warm && (!p.cold || p.reuse_accepted);
+        if (two_param && out.reused && !t.pfc) t.grid.B_h(u,Bu);
+        if (!predicted && !(psd && e11) && (!warm || (p.cold && !p.reuse_accepted))) {
             if (t.pfc) {
                 scalar_v = u;
 #ifdef _OPENMP
@@ -916,9 +1254,16 @@ struct Solver {
         warm = false;
         if (!reuse_spectrum) t.forward(u, uhat);
         spectral_state = true;
-        t.residual_spectral(u, uhat, r);
+        auto residual_spectral=[&]{
+            const auto tic=Clock::now();
+            t.residual_spectral(u,uhat,r);
+            t.profile.residual+=seconds(tic);
+            t.profile.residual_fft+=2;
+        };
+        residual_spectral();
         const double denominator = std::max(1.0, t.norm(r));
-        double gamma = t.pfc ? 3 * t.dot(t.old, t.old) / (t.grid.get_lx() * t.grid.get_ly())
+        normalization_scale = denominator;
+        double gamma = t.pfc && (psd || !e11) ? 3 * t.dot(t.old, t.old) / (t.grid.get_lx() * t.grid.get_ly())
                              : (p.model == "NSS" ? p.beta : 1);
         const double exact_objective = exact && history ? t.objective(*exact) : nan;
         const char* alpha_source = "unupdated";
@@ -977,6 +1322,9 @@ struct Solver {
             if (track_dr)
                 *history << ',' << dr.kappa << ',' << dr.dz << ',' << dr.prox << ','
                          << dr.identity_error << ',' << dr.z0 << ',' << dr.z1;
+            if(p.study=="E12") *history<<','<<s_before<<','<<out.parameters.t_prox
+                <<','<<out.parameters.s_lin<<','<<s_raw<<','<<s_denom<<','<<out.parameters.shift
+                <<','<<out.parameters.mu<<','<<out.parameters.L<<','<<predict_count;
             *history << '\n';
         };
         const bool stop_on_grid = p.absolute_tolerance > 0;
@@ -986,7 +1334,7 @@ struct Solver {
             const auto& a = out.absolute;
             *absolute_history << step << ',' << out.k << ',' << a.maintained_residual << ','
                               << a.grid_residual << ',' << p.absolute_tolerance << ','
-                              << (a.grid_residual <= p.absolute_tolerance) << ',' << out.accepted
+                              << (a.grid_residual <= p.absolute_tolerance*(p.grid_normalized?a.scale:1)) << ',' << out.accepted
                               << ',' << t.forward_count << ',' << t.inverse_count << ','
                               << a.forward_fft << ',' << a.inverse_fft << ',' << a.seconds << '\n';
         };
@@ -995,7 +1343,10 @@ struct Solver {
             out.k = iteration;
             double maintained_norm = t.norm(r);
             out.residual = maintained_norm / denominator;
-            if (stop_on_grid) {
+            if (e11) out.absolute.maintained_residual=maintained_norm;
+            // Observers may request a fresh transform for diagnosis even when
+            // acceptance is decided by the normalized maintained residual.
+            if (stop_on_grid || observations) {
                 const auto verification_start = Clock::now();
                 const double verification_cpu_start = process_cpu_seconds();
                 const auto forward = t.forward_count, inverse = t.inverse_count;
@@ -1006,7 +1357,10 @@ struct Solver {
                 a.maintained_residual = maintained_norm;
                 a.grid_residual = t.norm(direct_r);
                 out.reconstruction_residual = a.grid_residual / denominator;
-                if (a.first_below_tolerance < 0 && a.grid_residual <= p.absolute_tolerance)
+                if(!iteration) a.scale=std::max(1.,a.grid_residual);
+                t.profile.residual+=seconds(verification_start);
+                t.profile.residual_fft+=t.forward_count-forward+t.inverse_count-inverse;
+                if (stop_on_grid && a.first_below_tolerance < 0 && a.grid_residual <= p.absolute_tolerance*(p.grid_normalized?a.scale:1))
                     a.first_below_tolerance = iteration;
                 a.forward_fft += t.forward_count - forward;
                 a.inverse_fft += t.inverse_count - inverse;
@@ -1015,18 +1369,38 @@ struct Solver {
                 const double verification_seconds = seconds(verification_start);
                 a.seconds += verification_seconds;
                 excluded += verification_seconds;
-                excluded_cpu += process_cpu_seconds() - verification_cpu_start;
+                const double check_cpu=process_cpu_seconds()-verification_cpu_start;
+                excluded_cpu += check_cpu;
+                out.verification_cpu += check_cpu;
+            }
+            if (diagnostic_history) {
+                const auto clock=Clock::now();
+                const auto cpu=process_cpu_seconds();
+                observer.record(*this,step,out);
+                excluded += seconds(clock);
+                excluded_cpu += process_cpu_seconds()-cpu;
             }
             out.elapsed = seconds(start) - excluded;
+            if (observations)
+                observations->push_back({out.absolute,t.forward_count,t.inverse_count,out.elapsed});
             bool ordinary_step = false;
+            if(sec && iteration && (iteration==p.max_iterations ||
+                 (stop_on_grid ? out.absolute.grid_residual<=p.absolute_tolerance*(p.grid_normalized?out.absolute.scale:1)
+                               : out.residual<=p.tolerance))) sec_finish(out);
             const bool split =
                 psd || (std::isfinite(out.primal) && out.primal <= p.state_tolerance &&
                         out.dual <= p.state_tolerance);
-            bool passes = stop_on_grid ? out.absolute.grid_residual <= p.absolute_tolerance
+            bool passes = stop_on_grid ? out.absolute.grid_residual <= p.absolute_tolerance*(p.grid_normalized?out.absolute.scale:1)
                                        : out.residual <= p.tolerance;
             if (passes) {
+                const auto accept_start=Clock::now();
+                const auto before=t.forward_count+t.inverse_count;
+                const auto account_acceptance = [&] {
+                    out.acceptance_seconds += seconds(accept_start);
+                    out.acceptance_fft += t.forward_count+t.inverse_count-before;
+                };
                 if (!stop_on_grid) {
-                    t.residual_spectral(u, uhat, r);
+                    residual_spectral();
                     maintained_norm = t.norm(r);
                     out.residual = maintained_norm / denominator;
                     // The split residual omits Q*u - b + Bstar*lambda. If direct
@@ -1049,11 +1423,13 @@ struct Solver {
                     out.physical = p.mode == "algebra" ? nan : t.physical_residual(u);
                     if (!stop_on_grid) {
                         t.residual(u, direct_r);
-                        out.reconstruction_residual = t.norm(direct_r) / denominator;
+                        out.absolute.grid_residual = t.norm(direct_r);
+                        out.reconstruction_residual = out.absolute.grid_residual / denominator;
                     }
                     double bound = 4096 * std::numeric_limits<double>::epsilon() *
                                    (1 + std::abs(out.energy) + std::abs(out.modified) +
                                     std::abs(t.physical_energy(t.old)));
+                    t.energy_bound=bound;
                     const bool mass = !t.pfc || std::abs(t.grid.cell_mean(u) - t.mean) <= 1e-11;
                     out.accepted = mass && std::isfinite(out.energy) &&
                                    (p.mode == "algebra" ||
@@ -1061,8 +1437,8 @@ struct Solver {
                                      std::isfinite(out.physical) && out.certificate <= bound));
                     if (out.accepted) {
                         out.stop_reason = "converged";
-                        out.warm = split;
-                        warm = split;
+                        account_acceptance();
+                        out.warm = warm = ((e11 && psd)||predicted) ? false : (split || p.reuse_accepted);
                         out.elapsed = seconds(start) - excluded;
                         auto clock = Clock::now();
                         const double cpu_clock = process_cpu_seconds();
@@ -1074,6 +1450,7 @@ struct Solver {
                     }
                     out.stop_reason = mass ? "energy_certificate" : "mass_constraint";
                 }
+                account_acceptance();
             }
             {
                 auto clock = Clock::now();
@@ -1083,6 +1460,11 @@ struct Solver {
                 excluded += seconds(clock);
                 excluded_cpu += process_cpu_seconds()-cpu_clock;
             }
+            if (e11 && !(std::isfinite(maintained_norm) &&
+                         (!stop_on_grid || std::isfinite(out.absolute.grid_residual)))) {
+                out.stop_reason="nonfinite";
+                break;
+            }
             if (iteration == p.max_iterations)
                 break;
             if (psd) {
@@ -1091,6 +1473,7 @@ struct Solver {
 #pragma omp parallel for schedule(static) num_threads(p.threads) if (t.grid.get_cell_count() > 2048)
 #endif
                 for (std::size_t i = 0; i < dhat.size(); ++i) {
+                    if (i==0 && t.pfc) continue;
                     double penalty = t.pfc ? gamma : gamma * t.k[i];
                     dhat[i] *= -1 / (t.q[i] + penalty);
                 }
@@ -1102,6 +1485,14 @@ struct Solver {
                 for (std::size_t i = 0; i < u.size(); ++i) {
                     u[i] += out.alpha * d[i];
                     uhat[i] += out.alpha * dhat[i];
+                }
+            } else if (sec) {
+                if(t.pfc) sec_sweep(pfc_sec,out,step);
+                else sec_sweep(mbe_sec,out,step);
+            } else if (two_param) {
+                if (!padmm_sweep(out)) {
+                    out.stop_reason="proximal_failure";
+                    break;
                 }
             } else {
                 if (t.pfc) {
@@ -1220,9 +1611,11 @@ struct Solver {
                 out.dual = std::sqrt(static_cast<double>(dual * t.grid.get_h2()));
                 t.project(r);
             }
-            t.residual_spectral(u, uhat, r);
+            residual_spectral();
         }
+        const auto copy_end=Clock::now();
         candidate = u;
+        t.profile.copy+=seconds(copy_end);
         out.elapsed = seconds(start) - excluded;
         out.cpu_seconds = process_cpu_seconds()-cpu_start-excluded_cpu;
         return out;
@@ -1459,6 +1852,7 @@ void save_checkpoint(const fs::path& file,
     put(out, totals);
     put_field(out, u);
     put_field(out, older);
+    if(solver.prediction_enabled()) put_field(out,solver.previous2);
     put(out, solver.warm);
     if (solver.t.pfc) {
         put_field(out, solver.scalar_v);
@@ -1529,6 +1923,7 @@ Totals load_checkpoint(
     get(in, totals);
     get_field(in, u);
     get_field(in, older);
+    if(solver.prediction_enabled()) get_field(in,solver.previous2);
     get(in, solver.warm);
     if (solver.t.pfc) {
         get_field(in, solver.scalar_v);
@@ -1674,6 +2069,13 @@ int run(Parameters p) {
         totals = load_checkpoint(directory / "checkpoint.bin", p, u, older, solver);
         truncate_csv(directory / "time_history.csv", totals.step);
         truncate_csv(directory / "iteration_history.csv", totals.step);
+        if (p.study=="E11" || p.study=="E12") {
+            truncate_csv(directory/"e11_steps.csv",totals.step);
+            if(p.study=="E12") truncate_csv(directory/"profile.csv",totals.step);
+            if (p.role=="E13" || p.role=="E15") truncate_csv(directory/"balance.csv",totals.step);
+            else if (p.padmm_diagnostics || (p.model=="PFC" && p.absolute_tolerance>0))
+                truncate_csv(directory/"e11_diagnostics.csv",totals.step);
+        }
         if (p.absolute_tolerance > 0) {
             truncate_csv(directory / "absolute_history.csv", totals.step);
             truncate_csv(directory / "absolute_summary.csv", totals.step);
@@ -1684,9 +2086,34 @@ int run(Parameters p) {
         throw std::runtime_error("Output exists: use resume or a new directory.");
     const bool save_fields = (p.mode == "evolution" || p.mode == "window") &&
                              (p.source == "none" || !p.reference.empty() || p.capture);
-    const bool save_history = p.sweep_diagnostics || p.history_step > 0 || p.mode != "evolution";
+    const bool save_history = (p.study=="E11" || p.study=="E12") || p.sweep_diagnostics || p.history_step > 0 || p.mode != "evolution";
     auto mode = p.resume ? std::ios::app : std::ios::out;
     std::ofstream time(directory / "time_history.csv", mode), history, fields, replay;
+    std::ofstream e11_steps, e11_diagnostics, profile, balance;
+    if (p.study=="E11" || p.study=="E12") {
+        auto open_csv = [&](std::ofstream& out,const char* name,const char* header) {
+            out.exceptions(std::ios::badbit | std::ios::failbit);
+            out.open(directory/name,mode);
+            out << std::setprecision(17);
+            if (!p.resume) out << header << '\n';
+        };
+        if(p.study=="E12") open_csv(profile,"profile.csv",SecProfile::header);
+        const std::string cols=
+                 "step,second,reused,shift,mu,L,rho,s_lin,t_prox,q_est,assembly_seconds,"
+                 "iteration_seconds,acceptance_seconds,verification_seconds,total_seconds,"
+                 "total_cpu_seconds,solver_fft,verification_fft,acceptance_fft,diagnostic_fft,"
+                 "diagnostic_seconds,maintained_residual,grid_residual,first_below,accepted,reason";
+        open_csv(e11_steps,"e11_steps.csv",(cols+(p.study=="E12"?",grid_normalized_residual":"")).c_str());
+        if (p.role=="E13" || p.role=="E15") {
+            open_csv(balance,"balance.csv","step,work,dissipation,bound,previous");
+        } else if (p.padmm_diagnostics || (p.model=="PFC" && p.absolute_tolerance>0)) {
+            open_csv(e11_diagnostics,"e11_diagnostics.csv",
+                     "step,k,maintained_residual,grid_residual,maintained_Kr,grid_Kr,w_increment,"
+                     "w_ratio,q_est,curvature_x,curvature_v,L,above_prediction,above_q,"
+                     "diagnostic_fft,diagnostic_seconds");
+            solver.diagnostic_history=&e11_diagnostics;
+        }
+    }
     std::ofstream absolute_history, absolute_summary;
     if (p.absolute_tolerance > 0) {
         absolute_history.open(directory / "absolute_history.csv", mode);
@@ -1754,7 +2181,7 @@ int run(Parameters p) {
             << '\n'
             << "source_sha256=" << EXPERIMENT_SOURCE_HASH << '\n';
         if (p.absolute_tolerance > 0)
-            config << "stopping_residual=unscaled_projected_grid_gradient\n";
+            config << "stopping_residual=" << (p.grid_normalized?"normalized":"unscaled") << "_projected_grid_gradient\n";
         time
             << "step,time,energy,modified_energy,certificate,mass_error,W,S,ell,iterations,common_iterations,common_seconds,solve_seconds,forward_fft,inverse_fft,R_h,primal,dual,physical_residual,searches,error_l2,error_linf,accepted,ordinary_corrections,reconstruction_R_h,stop_reason,solve_cpu_seconds\n";
         if (save_history) {
@@ -1763,6 +2190,7 @@ int run(Parameters p) {
             if (p.sweep_diagnostics)
                 history << ",residual_l2,alpha_source,search_reason,objective_evaluations,"
                            "derivative_evaluations,search_upper_hit";
+            if(p.study=="E12") history<<",s_old,t,s,s_raw,denom,c,mu,Lp,predictor_layers";
             if (trace_nss_dr(p))
                 history << ",kappa_exact,D_previous,D_previous_prox,identity_error,z_before,z_after";
             history << '\n';
@@ -1791,6 +2219,7 @@ int run(Parameters p) {
                                    ? frozen_time
                                    : (p.mode == "window" ? frozen_time : 0) + step * target.tau;
         const auto start = Clock::now();
+        if(profile.is_open()) target.profile.begin();
         const double assembly_cpu_start = process_cpu_seconds();
         const bool had_accepted_spectrum = solver.spectral_state;
         if (had_accepted_spectrum) accepted_hat = solver.uhat;
@@ -1813,7 +2242,7 @@ int run(Parameters p) {
         double assembly = seconds(start);
         const double assembly_cpu = process_cpu_seconds()-assembly_cpu_start;
         const bool observe =
-            save_history && (p.sweep_diagnostics || p.mode != "evolution" || step == p.history_step);
+            save_history && ((p.study=="E11" || p.study=="E12") || p.sweep_diagnostics || p.mode != "evolution" || step == p.history_step);
         if (replay.is_open() && selected(physical_time, p.replay_times, target.tau)) {
             put(replay, step);
             put(replay, physical_time);
@@ -1824,6 +2253,35 @@ int run(Parameters p) {
         }
         const auto d = solver.solve(
             u, candidate, step, observe ? &history : nullptr, minimum.empty() ? nullptr : &minimum);
+        if(profile.is_open()) {
+            target.profile.end();
+            target.profile.emit(profile,step);
+            profile.flush();
+        }
+        if (balance.is_open() && d.accepted) {
+            balance << step << ',' << target.residual_work << ',' << target.energy_dissipation
+                    << ',' << target.energy_bound << ',' << target.previous_energy << '\n';
+            balance.flush();
+        }
+        if (e11_steps.is_open()) {
+            const auto& a=d.absolute;
+            const auto& z=d.parameters;
+            // d.elapsed includes certification, but excludes E9-style grid checks.
+            e11_steps << step << ',' << second << ',' << d.reused << ',' << z.shift << ','
+                << z.mu << ',' << z.L << ',' << z.rho << ',' << z.s_lin << ',' << z.t_prox << ','
+                << z.q_est << ',' << assembly << ',' << d.elapsed-d.acceptance_seconds << ','
+                << d.acceptance_seconds << ',' << a.seconds << ',' << assembly+d.elapsed+a.seconds
+                << ',' << assembly_cpu+d.cpu_seconds+d.verification_cpu << ','
+                << target.forward_count+target.inverse_count-d.acceptance_fft << ','
+                << a.forward_fft+a.inverse_fft << ',' << d.acceptance_fft << ",0,"
+                << d.diagnostic_seconds << ',' << a.maintained_residual << ',' << a.grid_residual
+                << ',' << (p.absolute_tolerance>0 ? a.first_below_tolerance : d.common_k)
+                << ',' << d.accepted << ',' << d.stop_reason;
+            if(p.study=="E12") e11_steps<<','<<(p.absolute_tolerance>0?a.grid_residual/a.scale:nan);
+            e11_steps<<'\n';
+            e11_steps.flush();
+            if (e11_diagnostics.is_open()) e11_diagnostics.flush();
+        }
         double energy = d.energy, modified = d.modified, l2 = nan, linf = nan;
         if (!exact.empty() || !minimum.empty()) {
             const auto& reference = minimum.empty() ? exact : minimum;
@@ -1868,7 +2326,7 @@ int run(Parameters p) {
             absolute_summary.flush();
         }
         if (!d.accepted) {
-            if (p.absolute_tolerance > 0) {
+            if (p.absolute_tolerance > 0 || (p.study=="E11" || p.study=="E12")) {
                 std::ofstream last(directory / "absolute_failed_field.bin", std::ios::binary);
                 last.exceptions(std::ios::badbit | std::ios::failbit);
                 put_field(last, candidate);
@@ -1878,14 +2336,17 @@ int run(Parameters p) {
             solver.spectral_state = had_accepted_spectrum;
             solver.u = u;
             if (had_accepted_spectrum) solver.uhat = accepted_hat;
-            save_checkpoint(directory/"checkpoint.bin",p,totals,u,older,solver);
+            // Keep the last intact split state after a rejected E11 candidate.
+            if (p.study!="E11" && p.study!="E12") save_checkpoint(directory/"checkpoint.bin",p,totals,u,older,solver);
             std::ofstream failed(directory/"results.txt",std::ios::app);
             failed << "\nstatus=failed\nfailed_step=" << step << "\nstop_reason=" << d.stop_reason
-                   << "\ncheckpoint_step=" << totals.step << "\ncheckpoint_auxiliary_reset=true\n";
+                   << ((p.study=="E11" || p.study=="E12") ? "\ncheckpoint_retained=true\n" :
+                       "\ncheckpoint_step="+std::to_string(totals.step)+"\ncheckpoint_auxiliary_reset=true\n");
             std::cerr << p.id << " step " << step << " failed: R_h=" << d.residual
                       << ", certificate=" << d.certificate << ", reason=" << d.stop_reason << '\n';
             return 2;
         }
+        if(solver.prediction_enabled()) solver.previous2.swap(older);
         older.swap(u);
         u.swap(candidate);
         totals.step = step;
@@ -1970,6 +2431,54 @@ int run(Parameters p) {
     return 0;
 }
 
+// Numeric stream for the independent small-grid oracle. No cold/warm reset.
+int padmm_oracle() {
+    Parameters p;
+    p.threads=1;
+    p.steps=1;
+    p.method="PADMM";
+    if (!(std::cin>>p.model>>p.nx>>p.ny>>p.lx>>p.ly>>p.epsilon>>p.final_time>>p.beta>>p.sigma))
+        throw std::runtime_error("Missing oracle case.");
+    p.validate();
+    configure_parallelism(1);
+    Grid grid(p.nx,p.ny,p.lx,p.ly,true);
+    Target target(grid,p);
+    Solver solver(target);
+    CellField older(target.k.size()), source(older);
+    auto read=[](CellField& a) {
+        for (auto& v : a) if (!(std::cin>>v)) throw std::runtime_error("Incomplete oracle array.");
+    };
+    auto write=[](const CellField& a) { for (double v : a) std::cout << v << ' '; };
+    read(older); read(solver.u);
+    if (target.pfc) read(solver.scalar_lambda);
+    else {
+        for (int j=0; j<4; ++j) read(solver.lambda[j]);
+        grid.B_h(solver.u,solver.Bu);
+    }
+    target.assemble(solver.u,older,source,true);
+    Iteration it;
+    it.parameters=split_parameters(target);
+    const auto& a=it.parameters;
+    std::cout << std::setprecision(17);
+    for (int k=0;k<2;++k) {
+        if (!solver.padmm_sweep(it)) throw std::runtime_error("Oracle proximal failure.");
+        std::cout<<a.shift<<' '<<a.mu<<' '<<a.L<<' '<<a.s_lin<<' '<<a.t_prox<<' ';
+        if (target.pfc) {
+            write(solver.scalar_v); write(solver.trial_lambda);
+        } else {
+            for (int j=0; j<4; ++j) write(solver.v[j]);
+            for (int j=0; j<4; ++j) write(solver.Bd[j]);
+        }
+        write(solver.u);
+        if (target.pfc) write(solver.scalar_lambda);
+        else for (int j=0; j<4; ++j) write(solver.lambda[j]);
+        target.residual(solver.u,solver.direct_r);
+        write(solver.direct_r);
+        std::cout << target.norm(solver.direct_r) << '\n';
+    }
+    return 0;
+}
+
 int self_check() {
     configure_parallelism(2);
     auto require = [](bool ok, const char* message) {
@@ -2034,7 +2543,7 @@ int self_check() {
             const auto exact = exact_field(grid, p, 0, 1);
             const auto guess = exact_field(grid, p, 0, .1, 2, 3);
             CellField reference;
-            for (const std::string method : {"ADMM", "ADMM_J", "PSD"}) {
+            for (const std::string method : {"ADMM", "ADMM_J", "PSD", "PADMM"}) {
                 p.method = method;
                 Target fixed(grid, p);
                 fixed.assemble(old, older, source, order == 2);
@@ -2056,7 +2565,7 @@ int self_check() {
                 }
             }
             std::cout << model << " order " << order << (rectangular ? " rectangular" : " square")
-                      << ": shared target, derivative, independent PDE and three solvers passed.\n";
+                      << ": shared target, derivative, independent PDE and four solvers passed.\n";
         }
     Parameters p;
     p.initial = "random";

@@ -14,7 +14,7 @@ import sys
 import time
 
 
-EXPERIMENT = Path(__file__).resolve().parent
+EXPERIMENT = Path(__file__).resolve().parents[1]
 ARCHIVE = EXPERIMENT.parent / "paper_sinum" / "reproducibility" / "e8" / "experiment" / "results"
 GROUPS = json.loads((EXPERIMENT / "configs" / "solver_studies.json").read_text(encoding="utf-8"))
 

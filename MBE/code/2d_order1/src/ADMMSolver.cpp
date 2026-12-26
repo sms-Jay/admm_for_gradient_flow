@@ -75,6 +75,12 @@ ADMMSolver::ADMMSolver(const Grid& grid, const Config& config)
       nss_line_search(config.is_nss() && config.admm_line_search
                           ? std::make_unique<NSSLineSearch>(grid)
                           : nullptr) {
+    if (!config.shifted_method.empty()) {
+        shifted = std::make_unique<Shifted>(grid.get_cell_count(),
+            parallel_thread_count(grid.get_cell_count()), config.is_nss(), config.beta);
+        shifted->setup(grid, 1.0/config.effective_dt(), config.epsilon * config.epsilon,
+                       config.rho, config.shifted_method);
+    }
     if (config.alpha != 1.0) {
         throw std::invalid_argument("ADMMSolver: the multiplier step alpha must be 1.");
     }
@@ -370,7 +376,7 @@ StepDiagnostics ADMMSolver::solve_time_step(const CellField& u_previous,
 }
 
 ADMMState ADMMSolver::export_state() const {
-    return {v, lam, has_warm_start};
+    return {v, lam, has_warm_start, prediction_history};
 }
 
 void ADMMSolver::import_state(const ADMMState& state) {
@@ -385,6 +391,7 @@ void ADMMSolver::import_state(const ADMMState& state) {
     v = std::move(copy.v);
     lam = std::move(copy.lambda);
     has_warm_start = copy.has_warm_start;
+    prediction_history = std::move(copy.prediction_history);
 }
 
 StepDiagnostics ADMMSolver::solve_time_step(const CellField& u_previous,
@@ -446,6 +453,38 @@ StepDiagnostics ADMMSolver::solve_time_step(const CellField& u_previous,
     }
     const double base_rhs_norm = weighted_norm(
         base_rhs_squared_sum, cell_area, "ADMMSolver: the frozen right-hand side is not finite.");
+    if (shifted) {
+        StepDiagnostics result;
+        auto inspect = [&](int k, const secadmm::mbe::Split& split) {
+            result.admm_iterations = k;
+            result.primal_norm = split.primal;
+            result.dual_norm = split.dual;
+            result.primal_tolerance = split.primal_tol;
+            result.dual_tolerance = split.dual_tol;
+            evaluate_candidate(u_candidate, un, Bu, old_energy, base_rhs_norm, result, options.source);
+            result.accepted = (k == 0 || split.passed()) &&
+                result.pde_scaled_norm <= result.pde_tolerance &&
+                (options.source || result.energy <= old_energy + result.energy_roundoff_tol);
+            result.fft_count = fft_solver.fft_count() - fft_start;
+            result.kernel_seconds = elapsed(start) - diagnostics_seconds;
+            const auto reporting = Clock::now();
+            if (options.observer)
+                options.observer({k, u_candidate, v, lam, result, result.kernel_seconds, result.fft_count});
+            if (inner_history) write_inner_diagnostics(*inner_history, step, result);
+            diagnostics_seconds += elapsed(reporting);
+            return result.accepted;
+        };
+        shifted->run(grid, config, fft_solver, un, nullptr, options.initial_guess,
+                     reuse_multiplier, prediction_history, u_candidate, correction,
+                     Bu, v, lam, Bu_new, linear_force, parallel_thread_count(cell_count),
+                     [&] { fft_solver.prepare_time_step(un, options.source, config.tau); }, inspect);
+        has_warm_start = result.accepted && result.admm_iterations > 0;
+        if (result.accepted && shifted->options.secant) prediction_history.advance(un, nullptr);
+        result.step_seconds = elapsed(start);
+        result.diagnostics_seconds = diagnostics_seconds;
+        result.kernel_seconds = result.step_seconds - diagnostics_seconds;
+        return result;
+    }
     fft_solver.prepare_time_step(un, options.source, config.tau);
     if (options.initial_guess)
         grid.B_h(*options.initial_guess, Bu);

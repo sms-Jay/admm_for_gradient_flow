@@ -1,4 +1,5 @@
 #include "ADMMSolver.h"
+#include "PFCSecantDriver.h"
 #include "PSDSolver.h"
 
 #include <chrono>
@@ -88,7 +89,8 @@ struct Progress {
 };
 
 void checkpoint(const fs::path &path, const Config &config, const Progress &progress,
-                const CellField &u, const CellField &older, const CellField &lambda, bool warm) {
+                const CellField &u, const CellField &older, const CellField &oldest,
+                const CellField &lambda, bool warm) {
     const auto temporary = path.string() + ".tmp";
     std::ofstream out(temporary, std::ios::binary);
     out.exceptions(std::ios::badbit | std::ios::failbit);
@@ -107,7 +109,11 @@ void checkpoint(const fs::path &path, const Config &config, const Progress &prog
     write_field(out, u);
     write_field(out, older);
     write_value(out, static_cast<std::uint8_t>(warm));
-    write_field(out, lambda);
+    if (config.secant()) {
+        write_field(out, oldest);
+    } else {
+        write_field(out, lambda);
+    }
     out.close();
     if (fs::exists(path))
         fs::remove(path);
@@ -115,7 +121,7 @@ void checkpoint(const fs::path &path, const Config &config, const Progress &prog
 }
 
 Progress restore(const fs::path &path, const Config &config, CellField &u, CellField &older,
-                 CellField &lambda, bool &warm) {
+                 CellField &oldest, CellField &lambda, bool &warm) {
     std::ifstream in(path, std::ios::binary);
     in.exceptions(std::ios::badbit | std::ios::failbit);
     char magic[7];
@@ -145,7 +151,11 @@ Progress restore(const fs::path &path, const Config &config, CellField &u, CellF
     if (warm_flag > 1)
         throw std::runtime_error("Invalid checkpoint warm-start flag.");
     warm = warm_flag != 0;
-    read_field(in, lambda);
+    if (config.secant()) {
+        read_field(in, oldest);
+    } else {
+        read_field(in, lambda);
+    }
     if (progress.step < 0 || progress.step > config.time_steps())
         throw std::runtime_error("Invalid checkpoint step.");
     return progress;
@@ -199,15 +209,15 @@ int main(int argc, char **argv) {
             const std::string key = argv[i];
             if (key == "--help") {
                 std::cout
-                    << "pfc2d_order2 --config configs/default.cfg [--method ADMM|ADMM_J|PSD]\n"
-                       "       [--output results/name] [--resume true]\n";
+                    << "pfc2d_order2 --config configs/default.cfg [--method ADMM|ADMM_J|PSD|PADMM|SECADMM]\n"
+                       "       [--output results/name] [--resume true] [--stop_after N]\n";
                 return 0;
             }
             if (i + 1 == argc || key.rfind("--", 0) != 0)
                 throw std::invalid_argument("Arguments require --key value.");
             if (key == "--config")
                 config.read(argv[i + 1]);
-            else if (key == "--stop_after_step") {
+            else if (key == "--stop_after_step" || key == "--stop_after") {
                 std::size_t used = 0;
                 const std::string value = argv[i + 1];
                 stop_after_step = std::stoi(value, &used);
@@ -224,8 +234,11 @@ int main(int argc, char **argv) {
         StepTarget target(grid, config);
         std::unique_ptr<ADMMSolver> admm;
         std::unique_ptr<PSDSolver> psd;
+        std::unique_ptr<SecADMMSolver> shifted;
         if (config.method == "PSD")
             psd = std::make_unique<PSDSolver>(grid, config);
+        else if (config.preconditioned())
+            shifted = std::make_unique<SecADMMSolver>(grid, target.parameters());
         else
             admm = std::make_unique<ADMMSolver>(grid, config);
         // Every solver comparison uses an identical first-step history
@@ -239,8 +252,9 @@ int main(int argc, char **argv) {
         CellField phi, u = initial_field(grid, config, phi);
         CellField older = u;
         bool warm = false;
+        CellField oldest(config.secant() ? u.size() : 0);
         CellField candidate(u.size()), source(u.size()), exact(u.size());
-        CellField ku(u.size()), chemical(u.size()), multiplier(u.size());
+        CellField ku(u.size()), chemical(u.size()), multiplier(config.secant() ? 0 : u.size());
         const fs::path directory(config.output);
         fs::create_directories(directory);
         const bool save_fields = config.source != "mms" && !config.frozen_target;
@@ -257,10 +271,14 @@ int main(int argc, char **argv) {
         };
         Progress progress;
         if (config.resume) {
-            progress = restore(directory / "checkpoint.bin", config, u, older, multiplier, warm);
-            if (config.method != "PSD" && warm)
+            progress = restore(directory / "checkpoint.bin", config, u, older, oldest, multiplier, warm);
+            if (admm && warm)
                 admm->import_multiplier(multiplier);
+            if (shifted && warm)
+                shifted->import_multiplier(multiplier);
             truncate_csv(directory / "diagnostics.csv", progress.step);
+            if (shifted)
+                truncate_csv(directory / "shift_stats.csv", progress.step);
             if (save_history)
                 truncate_csv(directory / "inner_history.csv", progress.step);
             if (save_fields)
@@ -271,6 +289,13 @@ int main(int argc, char **argv) {
         }
         const auto mode = config.resume ? std::ios::app : std::ios::out;
         std::ofstream diagnostics(directory / "diagnostics.csv", mode);
+        std::ofstream shift_stats;
+        if (shifted) {
+            shift_stats.exceptions(std::ios::badbit | std::ios::failbit);
+            shift_stats.open(directory / "shift_stats.csv", mode);
+            if (!config.resume)
+                SecantStats::write_header(shift_stats);
+        }
         std::ofstream history, fields;
         if (save_history) {
             history.open(directory / "inner_history.csv", mode);
@@ -313,10 +338,10 @@ int main(int argc, char **argv) {
             diagnostics << "0,0," << target.energy(u)
                         << ",0,nan,nan,nan,nan,0,0,nan,nan,1,0,0,nan,0\n";
             snapshot(0);
-            if (config.method != "PSD")
+            if (admm)
                 for (std::size_t i = 0; i < u.size(); ++i)
                     multiplier[i] = u[i] * u[i] * u[i];
-            checkpoint(directory / "checkpoint.bin", config, progress, u, older, multiplier, warm);
+            checkpoint(directory / "checkpoint.bin", config, progress, u, older, oldest, multiplier, warm);
         }
         const auto elapsed = [](auto start) {
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -357,6 +382,9 @@ int main(int argc, char **argv) {
             if (config.frozen_target && step == 1) {
                 last = baseline->solve_time_step(target, candidate);
                 baseline.reset();
+            } else if (shifted) {
+                last = shifted->solve_time_step(target, candidate, observer,
+                    step >= 2 ? &older : nullptr, step >= 3 ? &oldest : nullptr);
             } else {
                 last = config.method == "PSD" ? psd->solve_time_step(target, candidate, observer)
                                               : admm->solve_time_step(target, candidate, observer);
@@ -373,6 +401,8 @@ int main(int argc, char **argv) {
                 }
                 error_l2 = grid.cell_l2_norm(ku);
             }
+            if (shifted && !(config.frozen_target && step == 1))
+                shifted->stats().write(shift_stats, step, last);
             diagnostics << step << ',' << step * config.tau << ',' << last.energy << ','
                         << last.mass_error << ',' << last.opt_norm << ',' << last.opt_tolerance
                         << ',' << last.phys_norm << ',' << last.certificate << ','
@@ -387,6 +417,8 @@ int main(int argc, char **argv) {
                 throw std::runtime_error(
                     "Step " + std::to_string(step) +
                     " failed independent acceptance; accepted checkpoint retained.");
+            if (config.secant())
+                oldest.swap(older);
             older.swap(u);
             u.swap(candidate);
             progress.step = step;
@@ -401,7 +433,10 @@ int main(int argc, char **argv) {
                 step == stop_after_step || wants_snapshot(step)) {
                 const auto io_start = std::chrono::steady_clock::now();
                 snapshot(step);
-                if (config.method != "PSD") {
+                if (config.method == "PADMM") {
+                    multiplier = shifted->multiplier();
+                    warm = shifted->has_warm_start();
+                } else if (admm) {
                     if (config.frozen_target && step == 1) {
                         for (std::size_t i = 0; i < u.size(); ++i)
                             multiplier[i] = u[i] * u[i] * u[i];
@@ -412,7 +447,7 @@ int main(int argc, char **argv) {
                 }
                 progress.io_seconds += elapsed(io_start);
                 if (step < config.time_steps())
-                    checkpoint(directory / "checkpoint.bin", config, progress, u, older, multiplier,
+                    checkpoint(directory / "checkpoint.bin", config, progress, u, older, oldest, multiplier,
                                warm);
                 std::cout << "step " << step << '/' << config.time_steps()
                           << ", t=" << step * config.tau << ", iterations=" << last.iterations

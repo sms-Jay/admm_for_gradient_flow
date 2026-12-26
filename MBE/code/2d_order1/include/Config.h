@@ -31,6 +31,7 @@ struct Config {
     double rho = 1.0;
     double alpha = 1.0;
     bool admm_line_search = false;
+    std::string shifted_method; // empty for the original ADMM/ADMM_J/PSD paths
     double line_search_min = 0.5;
     double line_search_max = 1.8;
 
@@ -62,7 +63,16 @@ struct Config {
             value = value.substr(1, value.size() - 2);
         }
 
-        if (key == "model") {
+        if (key == "method") {
+            if (value == "ADMM" || value == "ADMM_J") {
+                shifted_method.clear();
+                admm_line_search = value == "ADMM_J";
+            } else if (value == "PADMM" || value == "SECADMM") {
+                shifted_method = value;
+            } else {
+                throw std::invalid_argument("Unknown BE method: " + value);
+            }
+        } else if (key == "model") {
             std::transform(value.begin(), value.end(), value.begin(), [](unsigned char letter) {
                 return static_cast<char>(std::tolower(letter));
             });
@@ -172,6 +182,8 @@ struct Config {
     }
 
     void validate() const {
+        if (!shifted_method.empty() && admm_line_search)
+            throw std::invalid_argument("Shifted ADMM does not use a line search.");
         if (model != MBEModel::slope_selection && model != MBEModel::no_slope_selection)
             throw std::invalid_argument("Invalid MBE model.");
         if (!std::isfinite(beta) || beta < 1.0)

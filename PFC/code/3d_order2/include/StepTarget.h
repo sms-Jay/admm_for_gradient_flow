@@ -37,7 +37,7 @@ struct StepDiagnostics {
 
 using IterationObserver = std::function<void(const StepDiagnostics &)>;
 
-// One frozen BE startup or stabilized BDF2 objective for all three solvers.
+// One frozen BE startup or stabilized BDF2 objective for all solvers.
 // Only u is constrained to target_mean; neither v nor lambda is projected.
 // Mutable workspaces make an instance unsuitable for concurrent solves.
 class StepTarget {
@@ -72,6 +72,12 @@ class StepTarget {
     const Config &parameters() const {
         return config;
     }
+    // The active symbol changes at BE -> BDF2, while the right-hand side
+    // is assembled from the current accepted fields on every step.
+    const CellField &quadratic_symbol() const { return qhat; }
+    const FourierField &quadratic_rhs() const { return b_hat; }
+    bool is_bdf2() const { return bdf2; }
+    static constexpr bool supports_growth = true;
     double fixed_mean() const {
         return target_mean;
     }

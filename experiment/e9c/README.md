@@ -8,7 +8,7 @@ its source fingerprint and all earlier archives are unchanged.
 ```powershell
 cmake -S e9c -B build/e9c -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
 cmake --build build/e9c --parallel 6
-python -B run_e9c.py --jobs 4
+python -B scripts/run_e9c.py --jobs 4
 ```
 
 The default destination is `results/E9c`. Existing raw runs are never replaced.
@@ -20,7 +20,7 @@ To rebuild the CSV summaries, audit the archive (requires NumPy), and
 export the figure in MATLAB without rerunning trajectories, use
 
 ```powershell
-python -B run_e9c.py --phase summarize
+python -B scripts/run_e9c.py --phase summarize
 python -B tests/verify_e9c.py
 matlab -batch "addpath('matlab'); plot_nss_mesh([], [], 'E9c')"
 ```

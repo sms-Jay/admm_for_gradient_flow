@@ -9,7 +9,9 @@ add_library(pfc3d_core STATIC
     "${MBE_3D_ROOT}/src/Grid.cpp"
     src/Config.cpp src/StepTarget.cpp src/NonlinearSolver.cpp
     src/lineSearch.cpp src/ADMMSolver.cpp src/PSDSolver.cpp)
-target_include_directories(pfc3d_core PUBLIC include "${MBE_3D_ROOT}/include")
+target_sources(pfc3d_core PRIVATE ../SecADMMSolver.h ../PFCSecantDriver.h
+    ../../../common/SecantADMM.h)
+target_include_directories(pfc3d_core PUBLIC include .. "${MBE_3D_ROOT}/include")
 target_compile_features(pfc3d_core PUBLIC cxx_std_17)
 set_target_properties(pfc3d_core PROPERTIES CXX_EXTENSIONS OFF)
 option(PFC_ENABLE_OPENMP "Enable OpenMP parallel computation" ON)
@@ -28,6 +30,12 @@ target_compile_definitions(pfc3d PRIVATE
 target_link_libraries(pfc3d PRIVATE pfc3d_core)
 include(CTest)
 if(BUILD_TESTING)
+    add_test(NAME pfc3d_restart_tests COMMAND ${CMAKE_COMMAND}
+        -DEXE=$<TARGET_FILE:pfc3d> -DDIM=3 -P ${CMAKE_CURRENT_SOURCE_DIR}/../tests/checkRestart.cmake)
+    add_executable(pfc3d_secant_tests ../tests/secantTests.cpp)
+    target_link_libraries(pfc3d_secant_tests PRIVATE pfc3d_core)
+    target_compile_definitions(pfc3d_secant_tests PRIVATE PFC_DIM=3 PFC_ORDER=1)
+    add_test(NAME pfc3d_secant_tests COMMAND pfc3d_secant_tests)
     add_executable(pfc3d_solver_tests tests/solverTests.cpp)
     target_link_libraries(pfc3d_solver_tests PRIVATE pfc3d_core)
     add_test(NAME pfc3d_solver_tests COMMAND pfc3d_solver_tests)

@@ -12,7 +12,7 @@ import sys
 import numpy as np
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from run_solver_studies import GROUPS, read_csv, report  # noqa: E402
 
 

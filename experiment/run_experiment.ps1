@@ -35,7 +35,7 @@ if ($Experiment -in @('E9','E10')) {
     }
     $studyBuild=Join-Path $PSScriptRoot 'build/solver_studies'
     $studyPython=(Get-Command python.exe -ErrorAction Stop).Source
-    $studyArgs=@((Join-Path $PSScriptRoot 'run_solver_studies.py'),$Experiment,
+    $studyArgs=@((Join-Path $PSScriptRoot 'scripts/run_solver_studies.py'),$Experiment,
                  '--results',$root,'--phase',$StudyPhase)
     if ($List) { $studyArgs += '--list' }
     if ($Smoke) { $studyArgs += '--smoke' }
@@ -391,7 +391,7 @@ foreach ($case in $selected) {
 if ($failed.Count) { Write-Warning ('Failed cases: '+($failed -join ', ')); exit 1 }
 if ($includeE4) { Invoke-E4 }
 if ($Experiment -eq 'E8' -and -not $RunId -and -not $Smoke) {
-    Write-Host "Completed E8. Summarize with: python experiment/summarize_e8.py --results '$root'"
+    Write-Host "Completed E8. Summarize with: python experiment/scripts/summarize_e8.py --results '$root'"
     return
 }
 Write-Host "Completed selected cases. MATLAB: plot_experiments('$($root.Replace('\','/'))')"

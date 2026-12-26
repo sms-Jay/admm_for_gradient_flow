@@ -9,6 +9,7 @@ add_library(mbe2d_core STATIC
     src/PSDSolver.cpp
     src/InitialCondition.cpp
 )
+target_sources(mbe2d_core PRIVATE ../SecADMMSolver.h ../../../common/SecantADMM.h)
 target_include_directories(mbe2d_core PUBLIC include)
 target_compile_features(mbe2d_core PUBLIC cxx_std_17)
 set_target_properties(mbe2d_core PROPERTIES CXX_EXTENSIONS OFF)

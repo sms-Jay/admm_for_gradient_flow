@@ -1,37 +1,98 @@
-# ADMM solvers for MBE and phase-field crystal models
+# SecADMM for convex splitting schemes of gradient flows
 
-This repository contains C++ solvers and numerical experiments for molecular beam epitaxy (MBE) with slope selection (SS) and without slope selection (NSS), and for the standard phase-field crystal (PFC) equation. The solvers combine periodic cell-centered finite differences with convex-splitting time discretizations. The time integrators include backward Euler (BE) and stabilized second-order backward differentiation (BDF2) with BE startup.
+This repository accompanies *Mesh-Uniform Linear Convergence of a Secant-Based
+ADMM for Convex Splitting Schemes of Gradient Flows* by Peng Jiang and Tiao Lu.
 
-The experiments compare the alternating direction method of multipliers (ADMM), its line-search variant ADMM-Search, and preconditioned steepest descent (PSD) where configured. They also cover discretization accuracy, coarsening, and crystal growth.
+SecADMM is a secant-based alternating direction method of multipliers.
+It solves the nonlinear minimization problem at each time step of a
+convex splitting scheme. The C++ solvers cover molecular beam epitaxy
+(MBE) with slope selection (SS) and without slope selection (NSS), and
+the phase field crystal (PFC) equation. The benchmarks compare SecADMM
+with standard ADMM and preconditioned steepest descent (PSD).
+
+The spatial discretization uses periodic cell-centered finite differences.
+Time integration uses backward Euler (BE) or the stabilized second-order
+backward differentiation formula (BDF2) with a BE startup step.
+
+| Goal | What you need |
+| --- | --- |
+| Build, run the tests or generate new measurements | This Git checkout and the tools below |
+| Rebuild the manuscript tables and figures from the original measurements | The separate `SecADMM_code.zip` archive, if available. The measurements are excluded from Git. |
+
+See the [reproduction guide](experiment/secadmm/README.md) for the stopping
+criteria, the timing protocol and the full experiment commands.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
+| [`common/`](common/) | Shared SecADMM update and parameter safeguards |
 | [`MBE/code/`](MBE/code/) | Two- and three-dimensional MBE solvers |
 | [`PFC/code/`](PFC/code/) | Two- and three-dimensional PFC solvers |
-| [`experiment/`](experiment/) | Shared experiment driver, case definitions, and batch runner |
+| [`experiment/src/`](experiment/src/) and [`include/`](experiment/include/) | Shared C++ driver and solver interface |
+| [`experiment/secadmm/`](experiment/secadmm/) | Paper cases, batch driver, mesh refinement, frozen problems and table generation |
 | [`experiment/matlab/`](experiment/matlab/) | Post-processing and figure generation |
+| [`experiment/scripts/`](experiment/scripts/) | Batch and summary tools for earlier experiments |
 | [`experiment/slurm/`](experiment/slurm/) | Linux build helper and Slurm scripts for long simulations |
 | [`experiment/tests/`](experiment/tests/) | Implementation and output checks |
 
-Keep the three top-level source trees together. The shared experiment target compiles source files from both model trees.
+Keep `common`, `MBE`, `PFC` and `experiment` in the same parent directory.
 
 ## Build and self-check
 
-The shared solver requires CMake 3.16 or newer and a C++17 compiler with OpenMP support. It uses the FFT implementation included in the repository. The batch commands below use Windows PowerShell and MinGW. Python 3.8 or newer is used for experiment orchestration and summaries, with NumPy required by the E9/E10 archive checks. The post-processing scripts were used with MATLAB R2026b.
+Use CMake 3.16 or newer and a C++17 compiler with OpenMP. The repository
+includes the FFT implementation. Use Python 3.10 or newer for the paper
+scripts and install NumPy before configuring CMake to enable the
+independent numerical tests. The figures were generated with MATLAB R2026b.
 
 Run the following commands from the repository root with the compiler and CMake on your PATH.
 
 ```sh
 cmake -S experiment -B experiment/build/quickstart -DCMAKE_BUILD_TYPE=Release
-cmake --build experiment/build/quickstart --config Release --parallel
+cmake --build experiment/build/quickstart --config Release --parallel 4
 cmake -E chdir experiment/build/quickstart ctest -C Release --output-on-failure
 ```
 
 In a MinGW shell, pass `-G "MinGW Makefiles"` on the first command and make `g++` and `mingw32-make` available on your PATH. The CTest target `shared_experiment_targets` runs the shared executable's self-check.
 
-## Run the experiments on Windows
+## Quick check on a 32 × 32 SS grid
+
+After the single-configuration build above, run a small SS problem with
+one shared BE history and one BDF2 solve per method. On Windows with
+MinGW, run the following from the repository root. On Linux, omit `.exe`.
+
+```powershell
+python -B experiment/secadmm/mesh/mesh.py experiment/build/mesh-smoke --exe experiment/build/quickstart/phase_experiment.exe --smoke --fresh-be
+```
+
+The script verifies the shared history and the first threshold crossing
+for ADMM and SecADMM. Inspect `experiment/build/mesh-smoke/mesh_pair.csv`
+for the iteration counts and fitted residual factors. Use a fresh output
+directory for each run. No archived data or MATLAB installation is needed.
+
+## Manuscript experiments
+
+| Study | Cases and instructions |
+| --- | --- |
+| Mesh and time step refinement | [First BDF2 step](experiment/secadmm/mesh/README.md) and [joint refinement at fixed final time](experiment/secadmm/evolution/README.md#e13) |
+| Solver efficiency | [Six 100-step 2D benchmarks](experiment/secadmm/README.md#optional-new-measurements), [3D MBE](experiment/secadmm/three_d/mbe/README.md) and [3D PFC](experiment/secadmm/three_d/README.md#e16) |
+| Growth of two PFC crystals | [1,000 steps on a 128³ grid to time 500](experiment/secadmm/three_d/README.md#e19) |
+| SS film coarsening | [100,000 steps on a 512² grid to time 1,000](experiment/secadmm/evolution/README.md#e20) |
+
+The main comparisons stop when the discrete norm of the projected gradient,
+divided by the larger of one and its initial norm, is at most `1e-8`.
+The shared BE histories for the fixed BDF2 comparisons use `1e-10`.
+The [tolerance study](experiment/secadmm/tolerance/README.md) varies the
+threshold. The [secant and prediction study](experiment/secadmm/secant_study/README.md)
+compares variants on identical histories.
+
+If you have the original measurements, extract `SecADMM_code.zip` into
+a separate directory and follow the
+[checks and MATLAB commands](experiment/secadmm/README.md#rebuild-from-the-supplied-data).
+For a source-only checkout, follow the study links above to generate new
+measurements before plotting. Timing results depend on the machine and build.
+
+## Earlier experiments on Windows
 
 Before using the batch runner on a new machine, set the CMake, compiler, and make paths in `Build-LocalExperiment` in [`experiment/run_experiment.ps1`](experiment/run_experiment.ps1). The current defaults point to the original workstation. E9 and E10 also require `python.exe` on your PATH.
 
@@ -50,18 +111,18 @@ Use `-Experiment E<number>` for a full experiment and `-RunId <case-id>` to sele
 | E2 | 100-step solver efficiency comparisons and an NSS penalty parameter scan |
 | E3 | Long-time two-dimensional random coarsening for SS and NSS |
 | E4 | Three-dimensional random coarsening for NSS |
-| E5 | Two-dimensional PFC single-seed crystal growth at two time-step sizes |
+| E5 | Two-dimensional PFC single-seed crystal growth at two time step sizes |
 | E6 | Sensitivity of SS solver costs to the interfacial parameter |
 | E7 | Three-dimensional growth of two differently oriented PFC crystal seeds |
-| E8 | ADMM and ADMM-Search sweep counts under grid and time-step refinement |
+| E8 | ADMM and ADMM-Search iteration counts under grid and time-step refinement |
 | E9 | Mesh refinement of SS and PFC under a common absolute projected residual tolerance |
 | E10 | Fixed versus adaptive ADMM relaxation on full trajectories and paired time steps |
 
 [The experiment guide](experiment/README.md) describes the case parameters and output formats. The main E8 comparisons stop at a normalized residual of `1e-8`, using the maintained Fourier coefficients for the quadratic term. E9 uses a threshold of `1e-6` for the unnormalized projected optimality residual recomputed from the grid array, with independent verification costs recorded separately. E10 uses the normalized `1e-8` stopping rule and reports wall-clock and process CPU time in separate columns.
 
-## Plot completed runs
+## Plot earlier experiments
 
-The experiment scripts generate CSV histories, reports, and case-dependent snapshots on your machine. For E8, run `python experiment/summarize_e8.py` after the full E8 batch to build the summary used by its figure. Then open MATLAB in the repository root and call the functions for the studies you have completed.
+The experiment scripts generate CSV histories, reports, and case-dependent snapshots on your machine. For E8, run `python experiment/scripts/summarize_e8.py` after the full E8 batch to build the summary used by its figure. Then open MATLAB in the repository root and call the functions for the studies you have completed.
 
 ```matlab
 addpath('experiment/matlab')

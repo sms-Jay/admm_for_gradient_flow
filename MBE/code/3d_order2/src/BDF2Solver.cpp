@@ -221,13 +221,20 @@ BDF2Solver::BDF2Solver(const Grid& grid, const BDF2Config& config, BDF2Method me
       v(grid.make_lifted_field()), lambda(grid.make_lifted_field()),
       force(grid.make_lifted_field()),
       nss_search(config.is_nss() ? std::make_unique<NSSLineSearch>(grid) : nullptr) {
+    if (method == BDF2Method::padmm || method == BDF2Method::secadmm) {
+        shifted = std::make_unique<Shifted>(grid.get_cell_count(),
+            parallel_thread_count(grid.get_cell_count()), config.is_nss(), config.beta);
+        shifted->setup(grid, frozen_target.a0(), frozen_target.a4(), config.rho,
+                       method == BDF2Method::padmm ? "PADMM" : "SECADMM");
+    }
     if (!std::isfinite(config.stabilization_sigma) || config.stabilization_sigma < 1.0 / 16.0)
         throw std::invalid_argument("BDF2 requires stabilization_sigma >= 1/16.");
 }
 
 BDF2Diagnostics BDF2Solver::evaluate(const CellField& u, int iteration, bool force_full) {
-    grid.B_h(u, Bu_trial);
-    frozen_target.residual(u, Bu_trial, residual);
+    if (!shifted) grid.B_h(u, Bu_trial);
+    const auto& slope = shifted ? Bu : Bu_trial;
+    frozen_target.residual(u, slope, residual);
     BDF2Diagnostics d;
     d.iterations = iteration;
     d.pde_scaled_norm = norm(grid, residual);
@@ -235,7 +242,7 @@ BDF2Diagnostics BDF2Solver::evaluate(const CellField& u, int iteration, bool for
         config.pde_atol + config.pde_rtol * std::max(1.5 * norm(grid, u), frozen_target.rhs_norm());
     if (!force_full && d.pde_scaled_norm > d.pde_tolerance)
         return d;
-    d.energy = frozen_target.energy_from_cached_K(Bu_trial);
+    d.energy = frozen_target.energy_from_cached_K(slope);
     d.modified_energy = frozen_target.modified_energy(u, frozen_target.previous(), d.energy);
     d.certificate_defect = frozen_target.certificate(u, residual, d.modified_energy);
     const double roundoff = config.energy_roundoff_factor * std::numeric_limits<double>::epsilon() *
@@ -460,6 +467,31 @@ BDF2Diagnostics BDF2Solver::solve_time_step(const CellField& u_n, const CellFiel
     if (options.initial_guess)
         check_field(*options.initial_guess, grid.get_cell_count());
     frozen_target.assemble(u_n, u_nm1, options.source);
+    if (shifted) {
+        BDF2Diagnostics result;
+        auto inspect = [&](int k, const secadmm::mbe::Split& split) {
+            result = evaluate(candidate, k, k == config.max_admm_iter || bool(options.observer));
+            result.primal_norm = split.primal;
+            result.dual_norm = split.dual;
+            result.accepted = result.accepted && (k == 0 || split.passed());
+            if (options.observer) options.observer(k, candidate, result);
+            return result.accepted;
+        };
+        auto prepare = [&] {
+            const auto& rhs = frozen_target.rhs_scaled();
+            for (std::size_t i = 0; i < rhs.size(); ++i) linear_rhs[i] = rhs[i] / 1.5;
+            fft.prepare_frozen_rhs(linear_rhs);
+        };
+        shifted->run(grid, config, fft, u_n, &u_nm1, options.initial_guess,
+                     config.warm_start && has_warm_start && !options.initial_guess,
+                     prediction_history, candidate, linear_rhs, Bu, v, lambda, force,
+                     B_direction, parallel_thread_count(u_n.size()), prepare, inspect);
+        has_warm_start = result.accepted && result.iterations > 0;
+        if (result.accepted && shifted->options.secant) prediction_history.advance(u_n, &u_nm1);
+        result.seconds = seconds_since(start);
+        result.fft_count = fft.fft_count() - fft_before;
+        return result;
+    }
     if (method != BDF2Method::psd) {
         const auto& bbar = frozen_target.rhs_scaled();
         for (std::size_t i = 0; i < bbar.size(); ++i)
@@ -482,6 +514,7 @@ void BDF2Solver::import_state(const BDF2ADMMState& state) {
     v = state.v;
     lambda = state.lambda;
     has_warm_start = state.has_warm_start;
+    prediction_history = state.prediction_history;
 }
 
 } // namespace mbe

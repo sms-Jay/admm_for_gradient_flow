@@ -1,12 +1,25 @@
 ﻿# MBE–PFC 文献基准实验
 
-本实现对应工作区根目录的 [MBE_PFC_Experiment_Plan.md](../MBE_PFC_Experiment_Plan.md)。
+## 当前 SecADMM 论文
+
+请从仓库根目录运行。首次使用请按[根目录说明](../README.md#build-and-self-check)
+编译并完成小网格检查。[SecADMM 实验指南](secadmm/README.md)列出了网格与时间步长加密、
+求解器效率、三维 PFC 双晶核生长和二维 SS 粗化的运行入口。
+
+Git 仓库只提供源码和配置。使用新生成的数据时，请按各实验说明汇总和绘图。
+如已有独立数据包 `SecADMM_code.zip`，可按[归档数据复核](secadmm/README.md#rebuild-from-the-supplied-data)
+和 [MATLAB 绘图说明](secadmm/README.md#matlab-vector-graphics)重建论文图表。
+
+## 其他实验
+
+下文介绍早期算例，参数和停机准则以各组配置为准。
 计算使用现有 CCFD 与一阶/稳定化 BDF2 凸分裂，绘图使用 MATLAB R2026b。
 文献问题的区域、物理参数、边界和初值写入配置，参考格式与空间离散差异写入图注。
 
 ## VS Code 入口
 
-打开整个 `phase_filed` 工作区，在“终端 → 运行任务”选择：
+本地开发环境的 `.vscode` 任务未随 Git 分发。从 GitHub 下载后可使用下方的 PowerShell 命令。
+已配置任务的工作区可在“终端 → 运行任务”选择：
 
 - `Experiment: list cases` 查看文献配置和依赖。
 - `Experiment: build C++` 构建 `experiment/build/literature/phase_experiment.exe`。
@@ -74,7 +87,7 @@ E8 比较首个 BDF2 步达到归一化残差阈值所需的内迭代次数。�
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\experiment\run_experiment.ps1 -Experiment E8 -List
 powershell -NoProfile -ExecutionPolicy Bypass -File .\experiment\run_experiment.ps1 -Experiment E8
-python .\experiment\summarize_e8.py
+python .\experiment\scripts\summarize_e8.py
 ```
 
 原始数据、主实验汇总表 `E8_summary.csv`、严格容差探测 `E8_roundoff.csv` 和论文表格 `E8_iterations.tex` 写入 `experiment/results/E8/`。指定自定义结果根目录时，运行入口使用 `-Results`，统计入口使用 `--results`。
@@ -82,11 +95,9 @@ python .\experiment\summarize_e8.py
 用已有的归档历史绘制论文四面板图时，在 MATLAB 的仓库根目录运行以下命令。
 
 ```matlab
-addpath('paper_sinum/figures/E8')
-plot_e8_admm_panels('experiment/results')
+addpath('experiment/matlab')
+plot_e8_mesh_residuals('experiment/results')
 ```
-
-投稿版复现包的[说明](../paper_sinum/reproducibility/e8/README.md)同时提供清洁目录构建、归档汇总和单步高精度诊断的命令。
 
 ## E9 绝对残差与 E10 松弛消融
 

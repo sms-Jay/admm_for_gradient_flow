@@ -43,6 +43,7 @@ struct RunConfig {
     int checkpoint_every = 100;
     int snapshot_every = 0;
     int inner_history_step = 2;
+    int stop_after = 0;
     bool resume = false;
 
     void set(const std::string& key, const std::string& value) {
@@ -60,6 +61,8 @@ struct RunConfig {
             snapshot_every = std::stoi(value);
         else if (key == "inner_history_step")
             inner_history_step = std::stoi(value);
+        else if (key == "stop_after")
+            stop_after = std::stoi(value);
         else if (key == "resume")
             resume = value == "true" || value == "1";
         else
@@ -91,8 +94,9 @@ struct RunConfig {
             solver.admm_line_search = true;
         if (method == "PSD" && solver.admm_line_search)
             throw std::invalid_argument("PSD cannot use admm_line_search.");
-        if (method != "ADMM" && method != "ADMM_J" && method != "PSD")
-            throw std::invalid_argument("method must be ADMM, ADMM_J or PSD.");
+        if (method != "ADMM" && method != "ADMM_J" && method != "PSD" &&
+            !secadmm::mbe::shifted(method))
+            throw std::invalid_argument("method must be ADMM, ADMM_J, PSD, PADMM or SECADMM.");
         if (source != "none" && source != "mms_semidiscrete" &&
             source != "mms_stationary_continuous")
             throw std::invalid_argument("Unknown manufactured source.");
@@ -102,6 +106,9 @@ struct RunConfig {
             throw std::invalid_argument("Output intervals must be nonnegative.");
         if (!std::isfinite(random_amplitude) || random_amplitude < 0)
             throw std::invalid_argument("random_amplitude must be nonnegative.");
+        if (secadmm::mbe::shifted(method) && solver.admm_line_search)
+            throw std::invalid_argument("Shifted ADMM does not use a line search.");
+        if (stop_after < 0) throw std::invalid_argument("stop_after must be nonnegative.");
         solver.validate();
     }
 
@@ -127,7 +134,7 @@ RunConfig parse(int argc, char** argv) {
         const std::string arg = argv[i];
         if (arg == "--help") {
             std::cout << "Usage: mbe" << MBE_SPATIAL_DIM
-                      << "d_order2 [--config file] [--method ADMM|ADMM_J|PSD]"
+                      << "d_order2 [--config file] [--method ADMM|ADMM_J|PSD|PADMM|SECADMM]"
                          " [--model SS|NSS] [--key value ...]\n";
             std::exit(0);
         }
@@ -294,6 +301,8 @@ void save_checkpoint(const RunConfig& p,
             write_field(out, state.v[j]);
         for (std::size_t j = 0; j < 2 * MBE_SPATIAL_DIM; ++j)
             write_field(out, state.lambda[j]);
+        if (p.method == "SECADMM")
+            state.prediction_history.write(out);
     }
     out.close();
     if (fs::exists(path))
@@ -332,6 +341,8 @@ int load_checkpoint(const RunConfig& p, CellField& u_nm1, CellField& u_n, mbe::B
         }
         for (std::size_t j = 0; j < 2 * MBE_SPATIAL_DIM; ++j)
             read_field(in, state.lambda[j]);
+        if (p.method == "SECADMM")
+            state.prediction_history.read(in, u_n.size(), true, step);
         solver.import_state(state);
     }
     return step;
@@ -390,9 +401,11 @@ int run(const RunConfig& p) {
     fs::create_directories(p.directory);
     const Grid grid = make_grid(p.solver);
     mbe::configure_parallelism(p.solver.num_threads);
-    const auto method = p.method == "PSD" ? mbe::BDF2Method::psd
-                                          : p.method == "ADMM_J" ? mbe::BDF2Method::admm_search
-                                                                 : mbe::BDF2Method::admm;
+    const auto method = p.method == "PADMM" ? mbe::BDF2Method::padmm
+                       : p.method == "SECADMM" ? mbe::BDF2Method::secadmm
+                       : p.method == "PSD" ? mbe::BDF2Method::psd
+                       : p.method == "ADMM_J" ? mbe::BDF2Method::admm_search
+                       : mbe::BDF2Method::admm;
     mbe::BDF2Solver solver(grid, p.solver, method);
     CellField u_nm1 = grid.make_cell_field(), u_n = grid.make_cell_field();
     CellField candidate = grid.make_cell_field(), forcing;
@@ -426,6 +439,7 @@ int run(const RunConfig& p) {
     report << std::setprecision(17);
     inner << std::setprecision(17);
     const int steps = p.solver.time_steps();
+    const int last_step = p.stop_after ? std::min(p.stop_after, steps) : steps;
     if (!p.resume) {
         std::ofstream config_file(p.directory / "config_used.cfg");
         config_file << p.signature() << "checkpoint_every=" << p.checkpoint_every
@@ -470,6 +484,7 @@ int run(const RunConfig& p) {
         record(0, "initial", d0, 0.0);
         mbe::Config startup_config = p.solver;
         startup_config.admm_line_search = false;
+        if (secadmm::mbe::shifted(p.method)) startup_config.shifted_method = p.method;
         mbe::ADMMSolver startup(grid, startup_config);
         mbe::SolveOptions options;
         if (p.source != "none") {
@@ -479,6 +494,11 @@ int run(const RunConfig& p) {
         const auto first = startup.solve_time_step(u_n, 1, candidate, options);
         if (!first.accepted)
             throw std::runtime_error("First-order convex-split startup failed.");
+        if (p.method == "PADMM" && p.solver.warm_start) {
+            auto accepted = startup.export_state();
+            solver.import_state({std::move(accepted.v), std::move(accepted.lambda),
+                                 accepted.has_warm_start, {}});
+        }
         u_nm1.swap(u_n);
         u_n.swap(candidate);
         completed = 1;
@@ -498,10 +518,10 @@ int run(const RunConfig& p) {
                d1,
                grid.cell_mean(u_n) - grid.cell_mean(u_nm1) -
                    (options.source ? p.solver.tau * grid.cell_mean(forcing) : 0.0));
-        if (p.checkpoint_every > 0)
+        if (p.checkpoint_every > 0 || (p.stop_after && last_step == 1))
             save_checkpoint(p, 1, u_nm1, u_n, solver);
     }
-    for (int step = completed + 1; step <= steps; ++step) {
+    for (int step = completed + 1; step <= last_step; ++step) {
         mbe::BDF2SolveOptions options;
         if (p.source != "none") {
             manufactured.evaluate(step * p.solver.tau, forcing);
@@ -528,12 +548,14 @@ int run(const RunConfig& p) {
         u_nm1.swap(u_n);
         u_n.swap(candidate);
         record(step, "bdf2", d, grid.cell_mean(u_n) - expected_mean);
-        if (p.checkpoint_every > 0 && (step % p.checkpoint_every == 0 || step == steps))
+        completed = step;
+        if ((p.checkpoint_every > 0 && (step % p.checkpoint_every == 0 || step == steps)) ||
+            (p.stop_after && step == last_step))
             save_checkpoint(p, step, u_nm1, u_n, solver);
         std::cout << "step " << step << '/' << steps << ", iterations=" << d.iterations
                   << ", residual=" << d.pde_scaled_norm << '\n';
     }
-    std::cout << "Completed BDF2 " << p.method << " in " << p.directory << '\n';
+    std::cout << (completed == steps ? "Completed BDF2 " : "Paused BDF2 ") << p.method << " in " << p.directory << '\n';
     (void)initial_mean;
     return 0;
 }

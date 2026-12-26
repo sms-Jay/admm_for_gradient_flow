@@ -36,6 +36,8 @@ struct Config {
     bool resume = false;
     bool frozen_target = false;
 
+    bool secant() const { return method == "SECADMM"; }
+    bool preconditioned() const { return method == "PADMM" || secant(); }
     double effective_dt() const {
         return mobility * tau;
     }

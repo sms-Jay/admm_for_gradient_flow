@@ -117,6 +117,12 @@ class BDF2FFTSolver {
     // Solve (I + eta*a4*K_h^2 + eta*rho*K_h)u
     //       = frozen_rhs + eta*adjoint_correction, eta=2s/3.
     void solve(const CellField& adjoint_correction, CellField& u) {
+        solve_scaled(adjoint_correction, u, [](std::size_t) { return 1.0; });
+    }
+
+    // Rescale the entire modal solution for a sweep-dependent diagonal.
+    template<class Scale>
+    void solve_scaled(const CellField& adjoint_correction, CellField& u, Scale scale) {
         if (!time_step_prepared) {
             throw std::logic_error("BDF2FFTSolver: call prepare_frozen_rhs before solving "
                                    "an ADMM subproblem.");
@@ -133,7 +139,7 @@ class BDF2FFTSolver {
 #endif
         for (std::size_t index = 0; index < cell_count; ++index) {
             const Complex correction_term = correction_factor[index] * frequency[index];
-            frequency[index] = base_solution_hat[index] + correction_term;
+            frequency[index] = scale(index) * (base_solution_hat[index] + correction_term);
             invalid_coefficient |= !is_finite_complex(frequency[index]);
             correction_absolute_sum += static_cast<long double>(std::abs(correction_term));
         }

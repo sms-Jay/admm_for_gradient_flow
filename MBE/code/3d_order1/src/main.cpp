@@ -149,10 +149,12 @@ struct Parameters {
             solver.admm_line_search = true;
         if (method == "ADMM" && solver.admm_line_search)
             method = "ADMM_J";
-        if (method != "ADMM" && method != "ADMM_J" && method != "PSD")
-            throw std::invalid_argument("method must be ADMM, ADMM_J or PSD.");
+        if (method != "ADMM" && method != "ADMM_J" && method != "PSD" &&
+            !secadmm::mbe::shifted(method))
+            throw std::invalid_argument("method must be ADMM, ADMM_J, PSD, PADMM or SECADMM.");
         if (method == "PSD" && solver.admm_line_search)
             throw std::invalid_argument("PSD cannot use the ADMM line-search flag.");
+        if (secadmm::mbe::shifted(method)) solver.shifted_method = method;
         solver.validate();
         const double steps = solver.final_time / solver.tau;
         if (steps < 1 || steps > 1000000000 ||
@@ -364,6 +366,8 @@ void checkpoint(const Parameters& p, const CellField& u, const mbe::ADMMState* s
             write_field(out, state->v[c]);
         for (std::size_t c = 0; c < 6; ++c)
             write_field(out, state->lambda[c]);
+        if (p.method == "SECADMM")
+            state->prediction_history.write(out);
     }
     out.close();
     if (fs::exists(path))
@@ -414,6 +418,8 @@ bool restore(const Parameters& p, CellField& u, mbe::ADMMSolver* solver, Totals&
                     state.lambda[c].resize(u.size());
                     read_field(in, state.lambda[c]);
                 }
+                if (p.method == "SECADMM")
+                    state.prediction_history.read(in, u.size(), false, candidate.step);
             }
             if (has_state != static_cast<std::uint8_t>(solver != nullptr))
                 throw std::invalid_argument("Checkpoint solver differs.");
@@ -766,7 +772,7 @@ int main(int argc, char** argv) {
             if (key == "--help") {
                 std::cout << "mbe3d --config case.cfg --run-directory build/run [--resume]\n"
                           << "Or supply --Nx/--Ny/--Nz, --Lx/--Ly/--Lz, --model SS|NSS, --method "
-                             "ADMM|ADMM_J|PSD, --tau, --T.\n";
+                             "ADMM|ADMM_J|PSD|PADMM|SECADMM, --tau, --T.\n";
                 return 0;
             }
             if (key == "--resume") {

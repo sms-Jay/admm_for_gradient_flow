@@ -146,8 +146,8 @@ void Config::validate() const {
         throw std::invalid_argument("Invalid PFC configuration.");
     if (!(search_min > 0 && search_min < 1 && search_max > 1 && search_max < 2))
         throw std::invalid_argument("Search requires 0 < min < 1 < max < 2.");
-    if (method != "ADMM" && method != "ADMM_J" && method != "PSD")
-        throw std::invalid_argument("method must be ADMM, ADMM_J or PSD.");
+    if (method != "ADMM" && method != "ADMM_J" && method != "PSD" && !preconditioned())
+        throw std::invalid_argument("method must be ADMM, ADMM_J, PSD, PADMM or SECADMM.");
     if (initial_condition != "smooth" && initial_condition != "random_modes" &&
         initial_condition != "constant" && initial_condition != "mms")
         throw std::invalid_argument("Unknown initial condition.");

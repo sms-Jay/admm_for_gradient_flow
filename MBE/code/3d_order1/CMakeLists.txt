@@ -4,6 +4,7 @@ project(mbe3d LANGUAGES CXX)
 add_library(mbe3d_core STATIC
     src/Grid.cpp src/NonlinearSolver.cpp src/lineSearch.cpp
     src/ADMMSolver.cpp src/PSDSolver.cpp src/InitialCondition.cpp)
+target_sources(mbe3d_core PRIVATE ../SecADMMSolver.h ../../../common/SecantADMM.h)
 target_include_directories(mbe3d_core PUBLIC include)
 target_compile_features(mbe3d_core PUBLIC cxx_std_17)
 set_target_properties(mbe3d_core PROPERTIES CXX_EXTENSIONS OFF)

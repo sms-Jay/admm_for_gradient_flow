@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.16)
+project(paired_prediction LANGUAGES CXX)
+find_package(OpenMP REQUIRED COMPONENTS CXX)
+# Reuse the paper's private switches for predictor and secant ablations.
+add_subdirectory(../frozen replay EXCLUDE_FROM_ALL)
+get_target_property(sources frozen_problems SOURCES)
+list(REMOVE_ITEM sources driver.cpp)
+add_executable(paired_prediction paired.cpp ${sources})
+target_include_directories(paired_prediction PRIVATE $<TARGET_PROPERTY:frozen_problems,INCLUDE_DIRECTORIES>)
+target_link_libraries(paired_prediction PRIVATE $<TARGET_PROPERTY:frozen_problems,LINK_LIBRARIES>)
+target_compile_features(paired_prediction PRIVATE cxx_std_17)
