@@ -105,18 +105,19 @@ closeFig = onCleanup(@()close(fig));
 handles=gobjects(1,3);
 for i=1:3
     for j=1:2
-        ax=panel(t);
+        ax=panel(t); set(ax,'FontSize',16,'LineWidth',1.9);
         R=D(D.model==models(i) & D.scheme==schemes(j),:);
         assert(isequal(R.step,(1:100)') && all(isfinite(R{:,solvers}),'all'));
         for k=1:3
             h=trace(ax,R.step,R.(solvers{k}),k,colors(k,:),1:10:100,solvers{k});
+            h.LineWidth=2;
             if i==1 && j==1, handles(k)=h; end
         end
         cap=max(D{D.model==models(i),solvers},[],'all');
         set(ax,'XLim',[-1 102],'XTick',[1 25 50 75 100],'YLim',[0 5*ceil((cap+1)/5)]);
         if i~=3, ax.XTickLabel={}; end
         title(ax,sprintf('(%c) %s, %s','a'+2*(i-1)+j-1,models(i),schemes(j)),...
-            'Interpreter','latex','FontSize',15,'FontWeight','normal');
+            'Interpreter','latex','FontSize',16,'FontWeight','normal');
     end
 end
 xlabel(t,'Time step $j$','Interpreter','latex','FontSize',16);

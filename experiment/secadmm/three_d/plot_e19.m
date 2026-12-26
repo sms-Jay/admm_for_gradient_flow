@@ -190,27 +190,27 @@ finish=onCleanup(@()close(f));
 t=tiledlayout(f,2,3,'Padding','compact','TileSpacing','compact');
 blue=[0 .36 .61]; orange=[.81 .31 .05]; green=[0 .48 .37];
 for j=1:6
-    ax=nexttile(t); hold(ax,'on'); formatAxes(ax,16);
+    ax=nexttile(t); hold(ax,'on'); formatAxes(ax,18); ax.LineWidth=2.3;
     switch j
         case 1
-            plot(ax,D.time,D.energy/1e4,'Color',blue,'LineWidth',2.0);
+            plot(ax,D.time,D.energy/1e4,'Color',blue,'LineWidth',2.3);
             label='Physical energy ($\times 10^4$)';
         case 2
             dec=-diff(A.modified_energy);
             assert(all(dec>0),'Do not take the log of a nonpositive decrease.');
-            plot(ax,A.time(2:end),dec,'Color',orange,'LineWidth',1.8);
+            plot(ax,A.time(2:end),dec,'Color',orange,'LineWidth',2.3);
             ax.YScale='log'; ax.YMinorTick='off';
             ylim(ax,[.8*min(dec) 1.25*max(dec)]);
             yticks(ax,10.^(ceil(log10(.8*min(dec))):floor(log10(1.25*max(dec)))));
             label='Modified energy drop (log scale)';
         case 3
             plot(ax,F.time,F.rms_density_contrast,'o-','Color',green,...
-                'LineWidth',1.7,'MarkerSize',5,'MarkerFaceColor','w');
+                'LineWidth',2.3,'MarkerSize',5,'MarkerFaceColor','w');
             ylim(ax,[0 1.1*max(F.rms_density_contrast)]);
             label='Density contrast $W(t)$';
         case 4
-            stairs(ax,A.time,A.iterations,'Color',blue,'LineWidth',1.7);
-            stairs(ax,A.time,cummax(A.iterations),'--','Color',orange,'LineWidth',1.9);
+            stairs(ax,A.time,A.iterations,'Color',blue,'LineWidth',2.3);
+            stairs(ax,A.time,cummax(A.iterations),'--','Color',orange,'LineWidth',2.3);
             ylim(ax,[0 max(A.iterations)+1.5]);
             lg=legend(ax,{'$k_j$','$K_j$'},'Box','off','Location','east',...
                 'Interpreter','latex','FontSize',16);
@@ -218,7 +218,7 @@ for j=1:6
             label='Iteration counts';
         case 5
             plot(ax,F.time,F.rms_density_gradient,'o-','Color',blue,...
-                'LineWidth',1.7,'MarkerSize',5,'MarkerFaceColor','w');
+                'LineWidth',2.3,'MarkerSize',5,'MarkerFaceColor','w');
             ylim(ax,[0 1.1*max(F.rms_density_gradient)]);
             label='RMS density gradient $S(t)$';
         case 6
@@ -227,17 +227,17 @@ for j=1:6
             L=str2double(extractAfter(cfg(startsWith(cfg,"lx=")),"="));
             raw=abs(A.mass_drift)*1e9;
             saved=abs(F.mean_drift_fsum)*L^3*1e9;
-            plot(ax,A.time,raw,'Color',blue,'LineWidth',1.6);
-            plot(ax,F.time,saved,'o','Color',orange,'LineWidth',1.3,'MarkerSize',5);
+            plot(ax,A.time,raw,'Color',blue,'LineWidth',2.3);
+            plot(ax,F.time,saved,'o','Color',orange,'LineWidth',2.3,'MarkerSize',5);
             ylim(ax,[-.08 1.12]*max([1;raw;saved]));
             lg=legend(ax,{'Logged','Saved fields'},'Interpreter','latex',...
-                'FontSize',13,'Box','off','Location','best');
+                'FontSize',17,'Box','off','Location','best');
             lg.ItemTokenSize=[18 10];
             label='Mass drift ($\times 10^{-9}$)';
     end
     xlim(ax,[-.016 1.016]*A.time(end)); xticks(ax,linspace(0,A.time(end),5)); xtickangle(ax,0);
     xlabel(ax,'$t$','Interpreter','latex','FontSize',18);
-    heading(ax,label,17);
+    heading(ax,label,18);
 end
 saveFigure(f,fullfile(out,'bcc_statistics.pdf'));
 end

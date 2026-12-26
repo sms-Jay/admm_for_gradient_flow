@@ -1,5 +1,11 @@
 # SecADMM for convex splitting schemes
 
+For the submission archive, start with `INDEX.txt` at the root of
+`SecADMM_code.zip`. It maps each paper table and figure to the recorded
+data and commands. Run the data checks in a fresh extraction. The Git
+checkout omits these measurements. The optional runs below create new
+records and are separate from the archived comparisons.
+
 ## Four numerical experiments
 
 All production comparisons stop at the first iteration with
@@ -59,7 +65,7 @@ python -B experiment/secadmm/comparisons.py --out build/rebuilt
 ~~~
 
 Choose a fresh `build/rebuilt` directory. The two final commands
-produce the main tables, the CPU and elapsed time summaries, and
+produce the main tables, the timing summaries, and
 the replay comparisons. The other commands rebuild tables and
 CSV inputs inside the corresponding study's analysis directory.
 The manuscript and supplement contain the tables directly. The

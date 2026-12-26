@@ -116,8 +116,9 @@ t = tiledlayout(f,2,2,'TileSpacing','compact','Padding','compact');
 key = gobjects(1,7);
 for i=1:4
     ax = nexttile(t); style(ax);
-    ax.YScale = 'log';
-    yline(ax,1e-8,':','Color',[.25 .25 .25],'LineWidth',1.4);
+    set(ax,'FontSize',18,'LineWidth',2.2,'YScale','log',...
+        'YMinorTick','off','XTickLabelRotation',0);
+    yline(ax,1e-8,':','Color',[.25 .25 .25],'LineWidth',2.2);
     last = 0;
     points = gobjects(5,2);
     for p=1:5
@@ -138,10 +139,10 @@ for i=1:4
                 face = colors(p,:);
             end
             plot(ax,R.k,R.R_h,'LineStyle',styles{m},...
-                'Color',colors(p,:),'LineWidth',1.6);
+                'Color',colors(p,:),'LineWidth',2.2);
             points(p,m) = plot(ax,R.k(idx),R.R_h(idx),'LineStyle','none',...
-                'Color',colors(p,:),'LineWidth',1.6,'Marker',markers{p},...
-                'MarkerSize',9-.8*(p-1),'MarkerFaceColor',face);
+                'Color',colors(p,:),'LineWidth',2.2,'Marker',markers{p},...
+                'MarkerSize',9.5-.6*(p-1),'MarkerFaceColor',face);
         end
     end
     % Keep the open markers visible when finer grids coincide.
@@ -152,17 +153,17 @@ for i=1:4
     title(ax,headings{i},'Interpreter','latex','FontWeight','normal','FontSize',18);
 end
 for m=1:2
-    key(m) = plot(ax,nan,nan,styles{m},'LineWidth',1.7,'Color',[.13 .13 .13],...
+    key(m) = plot(ax,nan,nan,styles{m},'LineWidth',2.2,'Color',[.13 .13 .13],...
         'DisplayName',methods(m));
 end
 for p=1:5
-    key(p+2) = plot(ax,nan,nan,'Marker',markers{p},'MarkerSize',8,'LineStyle','none',...
+    key(p+2) = plot(ax,nan,nan,'Marker',markers{p},'MarkerSize',8,'LineWidth',2.2,'LineStyle','none',...
         'Color',colors(p,:),'MarkerFaceColor',colors(p,:),'DisplayName',sprintf('$N=%d$',grids(p)));
 end
 xlabel(t,'Iteration $k$','Interpreter','latex','FontSize',18);
 ylabel(t,'Residual $R_h^{(k)}$ (log scale)','Interpreter','latex','FontSize',18);
 lg = legend(key,'NumColumns',7,'Orientation','horizontal','Box','off',...
-    'Interpreter','latex','FontSize',16);
+    'Interpreter','latex','FontSize',17);
 lg.Layout.Tile = 'north';
 saveFigure(f,fullfile(out,'mesh_pair.pdf'));
 end

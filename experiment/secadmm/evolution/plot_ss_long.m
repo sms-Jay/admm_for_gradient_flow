@@ -200,19 +200,19 @@ layout=tiledlayout(fig,2,3,'Padding','compact','TileSpacing','compact');
 blue=[0 .36 .61]; green=[0 .48 .37]; orange=[.81 .31 .05];
 for i=1:6
     ax=nexttile(layout);
-    style(ax,15);
+    style(ax,18); ax.LineWidth=2.3;
     switch i
         case 1
-            plot(ax,t,D.energy,'Color',blue,'LineWidth',2);
-            plot(ax,t,D.modified_energy,'--','Color',orange,'LineWidth',1.5);
+            plot(ax,t,D.energy,'Color',blue,'LineWidth',2.3);
+            plot(ax,t,D.modified_energy,'--','Color',orange,'LineWidth',2.3);
             ax.YScale='log';
             ylim(ax,[.85*min(D.energy) 1.2*max(D.modified_energy)]);
             yticks(ax,[1 10 100]);
             shortLegend(ax,{'Physical','Modified'});
             label='Energy (log scale)';
         case 2
-            plot(ax,t,D.W,'Color',green,'LineWidth',1.9);
-            plot(ax,t,D.S,'--','Color',blue,'LineWidth',1.9);
+            plot(ax,t,D.W,'Color',green,'LineWidth',2.3);
+            plot(ax,t,D.S,'--','Color',blue,'LineWidth',2.3);
             ylim(ax,[0 1.10*max([D.W;D.S])]);
             % Direct labels keep the early transient of the slope visible.
             text(ax,.50,.30,'$W$','Units','normalized','Interpreter','latex',...
@@ -223,7 +223,7 @@ for i=1:6
         case 3
             % mass_error in this driver denotes a difference of means.
             drift=L^2*D.mass_error;
-            plot(ax,t,drift*1e13,'Color',blue,'LineWidth',.85);
+            plot(ax,t,drift*1e13,'Color',blue,'LineWidth',2.3);
             ylim(ax,[0 1.08*max([drift*1e13;1])]);
             label='Mass drift ($\times 10^{-13}$)';
         case 4
@@ -237,16 +237,16 @@ for i=1:6
             counts=reshape(D.iterations,100,[]);
             tb=t(100:100:end);
             if numel(tb)<=20, marker='o'; else, marker='none'; end
-            plot(ax,tb,mean(counts,1),'-','Color',blue,'LineWidth',1.7,...
+            plot(ax,tb,mean(counts,1),'-','Color',blue,'LineWidth',2.3,...
                 'Marker',marker,'MarkerSize',4);
-            plot(ax,tb,max(counts,[],1),'--','Color',orange,'LineWidth',1.7,...
+            plot(ax,tb,max(counts,[],1),'--','Color',orange,'LineWidth',2.3,...
                 'Marker',marker,'MarkerSize',4);
             ylim(ax,[-.035 1.08]*max(1,max(counts,[],'all')));
             shortLegend(ax,{'Mean','Maximum'});
             label='Iterations per step';
     end
     if i<=2
-        timeAxis(ax,t(1),t(end),true,16);
+        timeAxis(ax,t(1),t(end),true,17);
         if t(end)<1000
             xticks(ax,10.^(ceil(log10(t(1))):2:floor(log10(t(end)))));
         end
@@ -255,7 +255,7 @@ for i=1:6
     elseif i==6
         timeAxis(ax,tb(1),tb(end),true,16);
     end
-    title(ax,label,'Interpreter','latex','FontSize',17,'FontWeight','normal');
+    title(ax,label,'Interpreter','latex','FontSize',18,'FontWeight','normal');
 end
 savePDF(fig,out,'ss_statistics.pdf');
 end
@@ -272,11 +272,11 @@ function fitPanel(ax,t,y,fit,color,pref)
 % Only the dashed line is a regression. The reference is shifted vertically
 % below the data so that two nearly equal exponents remain distinguishable.
 ax.XScale='log'; ax.YScale='log';
-plot(ax,t,y,'Color',color,'LineWidth',2.2);
+plot(ax,t,y,'Color',color,'LineWidth',2.3);
 ends=t([1,end]); trend=fit.prefactor*ends.^fit.exponent;
 guide=.95*min(y./t.^pref)*ends.^pref;
-reg=plot(ax,ends,trend,'--','Color',[.81 .31 .05],'LineWidth',1.9);
-ref=plot(ax,ends,guide,'-.','Color',[.24 .26 .29],'LineWidth',1.6);
+reg=plot(ax,ends,trend,'--','Color',[.81 .31 .05],'LineWidth',2.3);
+ref=plot(ax,ends,guide,'-.','Color',[.24 .26 .29],'LineWidth',2.3);
 xlim(ax,[.985*ends(1) 1.015*ends(2)]);
 ylim(ax,[.97*min(guide) 1.06*max([y(:);trend(:)])]);
 if ends(1)==10 && ends(2)==400
@@ -298,12 +298,12 @@ elseif ends(2)==400
 end
 yticklabels(ax,compose('%g',yticks(ax)));
 lg=legend(ax,[reg ref],{sprintf('Fit $t^{%.3f}$',fit.exponent),law},...
-    'Interpreter','latex','FontSize',14,'Box','off','Location',corner);
+    'Interpreter','latex','FontSize',17,'Box','off','Location',corner);
 lg.ItemTokenSize=[24 11];
 end
 
 function shortLegend(ax,labels)
-lg=legend(ax,labels,'Interpreter','latex','FontSize',14,'Box','off','Location','northeast');
+lg=legend(ax,labels,'Interpreter','latex','FontSize',17,'Box','off','Location','northeast');
 lg.ItemTokenSize=[21 12];
 end
 
@@ -314,19 +314,20 @@ tiled=tiledlayout(fig,2,2,'Padding','compact','TileSpacing','compact');
 blue=[0 .36 .61]; green=[0 .48 .37];
 t=D.time;
 for i=1:4
-    ax=nexttile(tiled); style(ax,15);
+    ax=nexttile(tiled); style(ax,18); ax.LineWidth=2.3;
     switch i
         case 1
-            plot(ax,t,D.modified_energy,'Color',blue,'LineWidth',1.6);
+            plot(ax,t,D.modified_energy,'Color',blue,'LineWidth',2.3);
             ax.YScale='log';
             ylim(ax,[.85*min(D.modified_energy) 1.2*max(D.modified_energy)]);
+            yticks(ax,10.^(ceil(log10(ax.YLim(1))):floor(log10(ax.YLim(2)))));
             label='Modified energy $\widetilde E_h$ (log scale)';
         case 2
             % The same absolute drift in two units. Both scales include zero.
             upper=max(D.mass_error)*1.05;
             if upper==0, upper=eps; end
             yyaxis(ax,'left');
-            plot(ax,t,D.mass_error,'Color',green,'LineWidth',.9);
+            plot(ax,t,D.mass_error,'Color',green,'LineWidth',2.3);
             ylim(ax,[0 upper]); ax.YAxis(1).Color=green;
             ylabel(ax,'Mean','Interpreter','latex','FontSize',16);
             yyaxis(ax,'right');
@@ -334,18 +335,19 @@ for i=1:4
             ylabel(ax,'Mass','Interpreter','latex','FontSize',16);
             label='Absolute drift';
         case 3
-            plot(ax,t,D.ell,'Color',blue,'LineWidth',1.7);
+            plot(ax,t,D.ell,'Color',blue,'LineWidth',2.3);
             ylabel(ax,'$W/S$','Interpreter','latex','FontSize',16);
             label='Roughness to slope ratio';
         case 4
-            stairs(ax,t,D.iterations,'Color',blue,'LineWidth',1.35);
-            plot(ax,t(1),D.iterations(1),'o','Color',blue,'MarkerFaceColor',blue,'MarkerSize',5);
+            stairs(ax,t,D.iterations,'Color',blue,'LineWidth',2.3);
+            plot(ax,t(1),D.iterations(1),'o','Color',blue,'MarkerFaceColor',blue,'MarkerSize',5,'LineWidth',2.3);
             ylim(ax,[-.03 1.07]*max(1,max(D.iterations)));
             label='Iterations $k_j$';
     end
-    timeAxis(ax,t(1),t(end),i==1,15);
+    timeAxis(ax,t(1),t(end),i==1,17);
+    if i~=1, xticks(ax,linspace(0,t(end),6)); end
     if i==4, xlim(ax,[-.016 1.01]*t(end)); end
-    title(ax,label,'Interpreter','latex','FontSize',17,'FontWeight','normal');
+    title(ax,label,'Interpreter','latex','FontSize',18,'FontWeight','normal');
 end
 savePDF(fig,out,'ss_long_diagnostics.pdf');
 end

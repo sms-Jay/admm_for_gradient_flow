@@ -32,12 +32,17 @@ end
 handles=gobjects(1,4);
 for m=1:4
     ax=panel(t);
+    if commonOnly, set(ax,'FontSize',17,'LineWidth',2.1,'XTickLabelRotation',0); end
     D=hits(hits.solver=="SecADMM" & hits.step==2 & hits.model==models(m) & ...
         hits.exponent<=maxExponent,:);
     for g=1:4
         R=D(D.N==grids(g),:);
         assert(isequal(R.exponent,(2:maxExponent)'));
         h=trace(ax,R.exponent,R.k,g,1:height(R),sprintf('$N=%d$',grids(g)));
+        if commonOnly
+            sizes=[13 9 6 3];
+            set(h,'LineWidth',2.1,'MarkerSize',sizes(g));
+        end
         if m==1, handles(g)=h; end
     end
     countAxes(ax,D.k,false);
